@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"os"
 
+	"log/slog"
+
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
 	sctx "github.com/taimaifika/service-context"
 	"github.com/taimaifika/service-context/component/ginc"
 	"github.com/taimaifika/service-context/component/otelc"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"go.opentelemetry.io/otel"
 )
 
 func newServiceCtx() sctx.ServiceContext {
@@ -44,6 +47,24 @@ var rootCmd = &cobra.Command{
 		router.Use(gin.Recovery(), gin.Logger(), otelgin.Middleware(getHostname()))
 
 		router.GET("/ping", func(c *gin.Context) {
+			// add span here
+			ctx, span := otel.Tracer("example-service").Start(c, "ping-operation")
+			defer span.End()
+
+			span.AddEvent("ping-received")
+
+			// metrics
+			meter := otel.Meter("example-service")
+			counter, _ := meter.Int64Counter("ping.requests")
+			counter.Add(ctx, 1)
+
+			// logs
+			spanCtx := span.SpanContext()
+			slog.InfoContext(ctx, "ping received",
+				slog.String("trace_id", spanCtx.TraceID().String()),
+				slog.String("span_id", spanCtx.SpanID().String()),
+			)
+
 			c.JSON(http.StatusOK, gin.H{"data": "pong"})
 		})
 

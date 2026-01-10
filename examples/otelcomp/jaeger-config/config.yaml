@@ -10,8 +10,14 @@ processors:
 
 exporters:
   debug: {}
-  # otlp:
-  #   endpoint: otelcol:4317
+  otlp/openobserve:
+    endpoint: openobserve:5081
+    headers:
+      Authorization: "Basic cm9vdEBleGFtcGxlLmNvbTpDb21wbGV4cGFzcyMxMjM="
+      organization: taimh3-local
+      stream-name: fangtv
+    tls:
+      insecure: true
   jaeger_storage_exporter:
     trace_storage: memstore
     queue:
@@ -33,12 +39,12 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug, jaeger_storage_exporter]
+      exporters: [debug, otlp/openobserve]
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug]
+      exporters: [debug, otlp/openobserve]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug]
+      exporters: [debug, otlp/openobserve]

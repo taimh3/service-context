@@ -28,3 +28,6 @@ __debug_bin*
 
 # http files
 *.http
+
+# open observe
+examples/otelcomp/data
