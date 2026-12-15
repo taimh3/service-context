@@ -89,6 +89,16 @@ func TestGormComponentUnsupportedDB(t *testing.T) {
 	}
 }
 
+func TestGormComponentInvalidLogLevelAndNilGetDB(t *testing.T) {
+	c := New("db", WithDriver("sqlite"), WithLogLevel("verbose"))
+	if c.GetDB() != nil {
+		t.Fatal("expected GetDB to return nil before Activate")
+	}
+	if err := c.Activate(context.Background(), nil); err == nil {
+		t.Fatal("expected error for invalid log level")
+	}
+}
+
 func activateSQLite(t *testing.T, opts ...Option) *Component {
 	t.Helper()
 	c := New("db", append([]Option{WithDriver("sqlite"), WithDSN("file:" + t.Name() + "?mode=memory&cache=shared")}, opts...)...)

@@ -61,4 +61,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "Release ${VERSION}" "$GITHUB_SHA"
           git push origin "refs/tags/${VERSION}"
-          echo "::notice::Đã gắn ${VERSION} trên ${GITHUB_SHA::7}. Người dùng nâng bằng: go get github.com/taimaifika/service-context@${VERSION}"
+          MOD_PATH=$(awk '/^module / {print $2; exit}' go.mod)
+          echo "::notice::Đã gắn ${VERSION} trên ${GITHUB_SHA::7}. Người dùng nâng bằng: go get ${MOD_PATH}@${VERSION}"

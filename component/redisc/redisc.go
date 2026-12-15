@@ -84,7 +84,7 @@ func (c *Component) InitFlags(fs *flag.FlagSet) {
 	p := c.id + "-"
 	fs.StringVar(&c.addrs, p+"addrs", c.addrs, "Comma-separated addresses (standalone uses the first one)")
 	fs.StringVar(&c.username, p+"username", c.username, "ACL username (Redis 6+)")
-	fs.StringVar(&c.password, p+"password", c.password, "Password")
+	sctx.SecretVar(fs, &c.password, p+"password", c.password, "Password")
 	fs.IntVar(&c.db, p+"db", c.db, "Database index (standalone only)")
 	fs.IntVar(&c.protocol, p+"protocol", c.protocol, "Protocol: 0 auto | 2 RESP2 | 3 RESP3")
 	fs.BoolVar(&c.cluster, p+"cluster", c.cluster, "Use Redis Cluster")

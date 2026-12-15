@@ -17,6 +17,9 @@ func TestDefaultsAndLifecycle(t *testing.T) {
 	if err := c.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop before Activate: %v", err)
 	}
+	if c.Database() != nil || c.Collection("users") != nil {
+		t.Fatal("expected Database/Collection to return nil before Activate")
+	}
 }
 
 func TestOptionsSurviveInitFlags(t *testing.T) {

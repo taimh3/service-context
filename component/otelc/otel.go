@@ -81,8 +81,6 @@ type Component struct {
 	*config
 	id string
 
-	ctx context.Context
-
 	res      *resource.Resource
 	shutdown func(context.Context) error
 }
@@ -133,8 +131,7 @@ func New(id string, opts ...Option) *Component {
 			tracesSamplerRatio:   defaultSamplerRatio,
 			metricExportInterval: defaultMetricInterval,
 		},
-		id:  id,
-		ctx: context.Background(),
+		id: id,
 	}
 	for _, opt := range opts {
 		opt(oc)
@@ -174,7 +171,7 @@ func (oc *Component) InitFlags(fs *flag.FlagSet) {
 	fs.DurationVar(&oc.metricExportInterval, p+"-metric-export-interval", oc.metricExportInterval, "Metric export interval, e.g. 60s")
 }
 
-func (oc *Component) Activate(_ context.Context, sv sctx.ServiceContext) error {
+func (oc *Component) Activate(ctx context.Context, sv sctx.ServiceContext) error {
 	// otel is not enabled
 	if !oc.isEnabled {
 		return nil
@@ -191,7 +188,7 @@ func (oc *Component) Activate(_ context.Context, sv sctx.ServiceContext) error {
 	}
 
 	// setup otel sdk
-	shutdown, err := oc.setupOTelSdk()
+	shutdown, err := oc.setupOTelSdk(ctx)
 	if err != nil {
 		return err
 	}
@@ -201,14 +198,15 @@ func (oc *Component) Activate(_ context.Context, sv sctx.ServiceContext) error {
 }
 
 // Stop flushes and shuts down the providers. It is a no-op when otel is disabled.
-func (oc *Component) Stop(_ context.Context) error {
+func (oc *Component) Stop(ctx context.Context) error {
 	if oc.shutdown == nil {
 		return nil
 	}
-
-	ctx, cancel := context.WithTimeout(oc.ctx, defaultShutdownTimeout)
-	defer cancel()
-
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultShutdownTimeout)
+		defer cancel()
+	}
 	return oc.shutdown(ctx)
 }
 
@@ -267,7 +265,7 @@ func normalizeProtocol(p string) (string, error) {
 
 // setupOTelSdk bootstraps the OpenTelemetry pipeline.
 // If it does not return an error, make sure to call shutdown for proper cleanup.
-func (oc *Component) setupOTelSdk() (shutdown func(context.Context) error, err error) {
+func (oc *Component) setupOTelSdk(ctx context.Context) (shutdown func(context.Context) error, err error) {
 	var shutdownFuncs []func(context.Context) error
 
 	// shutdown calls cleanup functions registered via shutdownFuncs.
@@ -284,7 +282,9 @@ func (oc *Component) setupOTelSdk() (shutdown func(context.Context) error, err e
 
 	// handleErr calls shutdown for cleanup and makes sure that all errors are returned.
 	handleErr := func(inErr error) {
-		err = errors.Join(inErr, shutdown(oc.ctx))
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultShutdownTimeout)
+		defer cancel()
+		err = errors.Join(inErr, shutdown(cleanCtx))
 	}
 
 	oc.res = oc.newResource()
@@ -295,7 +295,7 @@ func (oc *Component) setupOTelSdk() (shutdown func(context.Context) error, err e
 
 	// Set up trace provider.
 	if oc.isEnabledTrace {
-		tracerProvider, providerErr := oc.newTraceProvider()
+		tracerProvider, providerErr := oc.newTraceProvider(ctx)
 		if providerErr != nil {
 			handleErr(providerErr)
 			return
@@ -306,7 +306,7 @@ func (oc *Component) setupOTelSdk() (shutdown func(context.Context) error, err e
 
 	// Set up meter provider.
 	if oc.isEnabledMetric {
-		meterProvider, providerErr := oc.newMeterProvider()
+		meterProvider, providerErr := oc.newMeterProvider(ctx)
 		if providerErr != nil {
 			handleErr(providerErr)
 			return
@@ -317,7 +317,7 @@ func (oc *Component) setupOTelSdk() (shutdown func(context.Context) error, err e
 
 	// Set up logger provider.
 	if oc.isEnabledLog {
-		loggerProvider, providerErr := oc.newLoggerProvider()
+		loggerProvider, providerErr := oc.newLoggerProvider(ctx)
 		if providerErr != nil {
 			handleErr(providerErr)
 			return
@@ -346,12 +346,12 @@ func newPropagator() propagation.TextMapPropagator {
 }
 
 // newTraceProvider creates a new trace provider.
-func (oc *Component) newTraceProvider() (*trace.TracerProvider, error) {
+func (oc *Component) newTraceProvider(ctx context.Context) (*trace.TracerProvider, error) {
 	var traceExporter trace.SpanExporter
 
 	if oc.isOtlpProtocolEnabled() {
 		// Exporter to otlp
-		otlpTraceExporter, err := oc.newOtlpTraceExporter()
+		otlpTraceExporter, err := oc.newOtlpTraceExporter(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -398,14 +398,14 @@ func (oc *Component) getOtlpGRPCEndpointOptions() (endpoint string, insecure boo
 }
 
 // newOtlpTraceExporter creates a new OTLP trace exporter. (gRPC or HTTP)
-func (oc *Component) newOtlpTraceExporter() (trace.SpanExporter, error) {
+func (oc *Component) newOtlpTraceExporter(ctx context.Context) (trace.SpanExporter, error) {
 	if oc.exporterOtlpProtocol == OtelProtocolHTTP {
 		host, isInsecure := oc.getOtlpHTTPEndpointOptions()
 		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(host)}
 		if isInsecure {
 			opts = append(opts, otlptracehttp.WithInsecure())
 		}
-		return otlptracehttp.New(oc.ctx, opts...)
+		return otlptracehttp.New(ctx, opts...)
 	}
 
 	host, isInsecure := oc.getOtlpGRPCEndpointOptions()
@@ -413,7 +413,7 @@ func (oc *Component) newOtlpTraceExporter() (trace.SpanExporter, error) {
 	if isInsecure {
 		opts = append(opts, otlptracegrpc.WithInsecure())
 	}
-	return otlptracegrpc.New(oc.ctx, opts...)
+	return otlptracegrpc.New(ctx, opts...)
 }
 
 // newResource creates a new resource with service.name and service.namespace.
@@ -440,11 +440,11 @@ func (oc *Component) newResource() *resource.Resource {
 }
 
 // newMeterProvider creates a new meter provider.
-func (oc *Component) newMeterProvider() (*metric.MeterProvider, error) {
+func (oc *Component) newMeterProvider(ctx context.Context) (*metric.MeterProvider, error) {
 	var metricExporter metric.Exporter
 	if oc.isOtlpProtocolEnabled() {
 		// Exporter to otlp
-		otlpMetricExporter, err := oc.newOtlpMetricExporter()
+		otlpMetricExporter, err := oc.newOtlpMetricExporter(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -467,14 +467,14 @@ func (oc *Component) newMeterProvider() (*metric.MeterProvider, error) {
 }
 
 // newOtlpMetricExporter creates a new OTLP metric exporter. (gRPC or HTTP)
-func (oc *Component) newOtlpMetricExporter() (metric.Exporter, error) {
+func (oc *Component) newOtlpMetricExporter(ctx context.Context) (metric.Exporter, error) {
 	if oc.exporterOtlpProtocol == OtelProtocolHTTP {
 		host, isInsecure := oc.getOtlpHTTPEndpointOptions()
 		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpoint(host)}
 		if isInsecure {
 			opts = append(opts, otlpmetrichttp.WithInsecure())
 		}
-		return otlpmetrichttp.New(oc.ctx, opts...)
+		return otlpmetrichttp.New(ctx, opts...)
 	}
 
 	host, isInsecure := oc.getOtlpGRPCEndpointOptions()
@@ -482,15 +482,15 @@ func (oc *Component) newOtlpMetricExporter() (metric.Exporter, error) {
 	if isInsecure {
 		opts = append(opts, otlpmetricgrpc.WithInsecure())
 	}
-	return otlpmetricgrpc.New(oc.ctx, opts...)
+	return otlpmetricgrpc.New(ctx, opts...)
 }
 
 // newLoggerProvider creates a new logger provider.
-func (oc *Component) newLoggerProvider() (*log.LoggerProvider, error) {
+func (oc *Component) newLoggerProvider(ctx context.Context) (*log.LoggerProvider, error) {
 	var logExporter log.Exporter
 	if oc.isOtlpProtocolEnabled() {
 		// Exporter to otlp
-		otlpLogExporter, err := oc.newOtlpLogExporter()
+		otlpLogExporter, err := oc.newOtlpLogExporter(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -513,14 +513,14 @@ func (oc *Component) newLoggerProvider() (*log.LoggerProvider, error) {
 }
 
 // newOtlpLogExporter creates a new OTLP log exporter. (gRPC or HTTP)
-func (oc *Component) newOtlpLogExporter() (log.Exporter, error) {
+func (oc *Component) newOtlpLogExporter(ctx context.Context) (log.Exporter, error) {
 	if oc.exporterOtlpProtocol == OtelProtocolHTTP {
 		host, isInsecure := oc.getOtlpHTTPEndpointOptions()
 		opts := []otlploghttp.Option{otlploghttp.WithEndpoint(host)}
 		if isInsecure {
 			opts = append(opts, otlploghttp.WithInsecure())
 		}
-		return otlploghttp.New(oc.ctx, opts...)
+		return otlploghttp.New(ctx, opts...)
 	}
 
 	host, isInsecure := oc.getOtlpGRPCEndpointOptions()
@@ -528,7 +528,7 @@ func (oc *Component) newOtlpLogExporter() (log.Exporter, error) {
 	if isInsecure {
 		opts = append(opts, otlploggrpc.WithInsecure())
 	}
-	return otlploggrpc.New(oc.ctx, opts...)
+	return otlploggrpc.New(ctx, opts...)
 }
 
 // IsOtlpProtocolEnabled returns true if the otlp protocol is enabled.

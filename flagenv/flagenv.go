@@ -19,6 +19,12 @@ func EnvName(prefix, flagName string) string {
 // ParseSet sets every flag of set that was not given explicitly on the command
 // line from its environment variable (see EnvName). Empty values are ignored.
 func ParseSet(prefix string, set *flag.FlagSet) error {
+	return ParseSetWithLookup(prefix, set, os.Getenv)
+}
+
+// ParseSetWithLookup is like ParseSet but resolves environment variable names
+// via lookup instead of os.Getenv directly.
+func ParseSetWithLookup(prefix string, set *flag.FlagSet, lookup func(string) string) error {
 	explicit := map[string]bool{}
 	set.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
@@ -28,7 +34,7 @@ func ParseSet(prefix string, set *flag.FlagSet) error {
 			return
 		}
 		name := EnvName(prefix, f.Name)
-		if val := os.Getenv(name); val != "" {
+		if val := lookup(name); val != "" {
 			if ferr := f.Value.Set(val); ferr != nil {
 				err = fmt.Errorf("flagenv: invalid value for %s (flag -%s): %w", name, f.Name, ferr)
 			}

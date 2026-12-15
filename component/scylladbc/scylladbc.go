@@ -68,7 +68,7 @@ func (c *Component) InitFlags(fs *flag.FlagSet) {
 	p := c.id + "-"
 	fs.StringVar(&c.hosts, p+"hosts", c.hosts, "Comma-separated contact points, e.g. host1:9042,host2:9042")
 	fs.StringVar(&c.username, p+"username", c.username, "Username (empty = no authentication)")
-	fs.StringVar(&c.password, p+"password", c.password, "Password")
+	sctx.SecretVar(fs, &c.password, p+"password", c.password, "Password")
 	fs.StringVar(&c.keyspace, p+"keyspace", c.keyspace, "Keyspace (required)")
 	fs.StringVar(&c.consistency, p+"consistency", c.consistency, "Default consistency, e.g. LOCAL_QUORUM, QUORUM, ONE")
 	fs.StringVar(&c.localDC, p+"local-dc", c.localDC, "Local datacenter for DC-aware routing (empty = round robin)")

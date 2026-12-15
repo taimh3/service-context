@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/joho/godotenv"
 
@@ -18,7 +19,12 @@ const (
 	DevEnv = "dev"
 	StgEnv = "stg"
 	PrdEnv = "prd"
+
+	rollbackTimeout = 10 * time.Second
 )
+
+// ErrAlreadyLoaded is returned when ServiceContext.Load is called more than once.
+var ErrAlreadyLoaded = errors.New("sctx: service context already loaded")
 
 // Component is a unit managed by the ServiceContext.
 //
@@ -65,6 +71,9 @@ type serviceCtx struct {
 	components []Component
 	store      map[string]Component
 	dupIDs     []string
+	nilComp    bool
+	emptyID    bool
+	loaded     bool
 	activated  []Component
 }
 
@@ -75,16 +84,25 @@ func WithName(name string) Option {
 	return func(s *serviceCtx) { s.name = name }
 }
 
-// WithComponent registers a component. Registering two components with the
-// same ID makes Load fail.
+// WithComponent registers a component. Registering a nil component, an empty
+// ID, or two components with the same ID makes Load fail.
 func WithComponent(c Component) Option {
 	return func(s *serviceCtx) {
-		if _, ok := s.store[c.ID()]; ok {
-			s.dupIDs = append(s.dupIDs, c.ID())
+		if c == nil {
+			s.nilComp = true
+			return
+		}
+		id := c.ID()
+		if id == "" {
+			s.emptyID = true
+			return
+		}
+		if _, ok := s.store[id]; ok {
+			s.dupIDs = append(s.dupIDs, id)
 			return
 		}
 		s.components = append(s.components, c)
-		s.store[c.ID()] = c
+		s.store[id] = c
 	}
 }
 
@@ -150,16 +168,34 @@ func (s *serviceCtx) MustGet(id string) Component {
 }
 
 func (s *serviceCtx) Load(ctx context.Context) error {
+	if s.loaded {
+		return ErrAlreadyLoaded
+	}
+	s.loaded = true
+
+	if s.nilComp {
+		return errors.New("sctx: nil component registered")
+	}
+	if s.emptyID {
+		return errors.New("sctx: component ID must not be empty")
+	}
 	if len(s.dupIDs) > 0 {
 		return fmt.Errorf("sctx: duplicate component ids: %v", s.dupIDs)
 	}
-	if err := s.loadEnvFile(); err != nil {
+	envMap, err := s.loadEnvFile()
+	if err != nil {
 		return err
 	}
 	if err := s.fs.Parse(s.args); err != nil {
 		return fmt.Errorf("sctx: parse flags: %w", err)
 	}
-	if err := flagenv.ParseSet(s.envPrefix, s.fs); err != nil {
+	lookup := func(name string) string {
+		if v, ok := os.LookupEnv(name); ok && v != "" {
+			return v
+		}
+		return envMap[name]
+	}
+	if err := flagenv.ParseSetWithLookup(s.envPrefix, s.fs, lookup); err != nil {
 		return fmt.Errorf("sctx: %w", err)
 	}
 	if v := s.fs.Lookup("app-env"); v != nil {
@@ -171,7 +207,9 @@ func (s *serviceCtx) Load(ctx context.Context) error {
 	for _, c := range s.components {
 		if err := c.Activate(ctx, s); err != nil {
 			err = fmt.Errorf("sctx: activate %q: %w", c.ID(), err)
-			return errors.Join(err, s.Stop(ctx))
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+			defer cancel()
+			return errors.Join(err, s.Stop(rollbackCtx))
 		}
 		s.activated = append(s.activated, c)
 	}
@@ -199,7 +237,7 @@ func (s *serviceCtx) EnvName() string        { return s.env }
 func (s *serviceCtx) FlagSet() *flag.FlagSet { return s.fs }
 func (s *serviceCtx) OutEnv(w io.Writer)     { writeSampleEnvs(w, s.fs, s.envPrefix) }
 
-func (s *serviceCtx) loadEnvFile() error {
+func (s *serviceCtx) loadEnvFile() (map[string]string, error) {
 	envFile, explicit := s.envFile, s.envFile != ""
 	if !explicit {
 		envFile = os.Getenv("ENV_FILE")
@@ -211,12 +249,13 @@ func (s *serviceCtx) loadEnvFile() error {
 
 	if _, err := os.Stat(envFile); err != nil {
 		if explicit {
-			return fmt.Errorf("sctx: env file %s: %w", envFile, err)
+			return nil, fmt.Errorf("sctx: env file %s: %w", envFile, err)
 		}
-		return nil
+		return nil, nil
 	}
-	if err := godotenv.Load(envFile); err != nil {
-		return fmt.Errorf("sctx: load env file %s: %w", envFile, err)
+	envMap, err := godotenv.Read(envFile)
+	if err != nil {
+		return nil, fmt.Errorf("sctx: load env file %s: %w", envFile, err)
 	}
-	return nil
+	return envMap, nil
 }
