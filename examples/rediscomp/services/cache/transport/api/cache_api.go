@@ -8,9 +8,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel"
 
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/rediscomp/services/cache/entity"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/rediscomp/services/cache/entity"
 )
 
 type CacheBiz interface {

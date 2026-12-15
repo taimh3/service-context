@@ -1,15 +1,15 @@
 package composer
 
 import (
-	"github.com/taimaifika/service-context/examples/scylladbcomp/common"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/common"
 
 	"github.com/gin-gonic/gin"
 
-	taskbiz "github.com/taimaifika/service-context/examples/scylladbcomp/services/task/biz"
-	taskscyllarepo "github.com/taimaifika/service-context/examples/scylladbcomp/services/task/repository/scylla"
-	taskapi "github.com/taimaifika/service-context/examples/scylladbcomp/services/task/transport/api"
+	taskbiz "github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/biz"
+	taskscyllarepo "github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/repository/scylla"
+	taskapi "github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/transport/api"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type TaskService interface {

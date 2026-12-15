@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/scylladb/gocqlx/qb"
-	"github.com/taimaifika/service-context/examples/scylladbcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/entity"
 )
 
 func (repo *scyllaRepo) AddNewPerson(ctx context.Context, person *entity.Person) error {

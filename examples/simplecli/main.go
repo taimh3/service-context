@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/taimaifika/service-context/examples/simplecli/cmd"
+	"github.com/taimaifika/service-context/v2/examples/simplecli/cmd"
 )
 
 func main() {

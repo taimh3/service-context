@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,15 +12,15 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"go.opentelemetry.io/otel"
 
-	"github.com/taimaifika/service-context/examples/scylladbcomp/common"
-	"github.com/taimaifika/service-context/examples/scylladbcomp/composer"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/common"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/composer"
 
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/component/ginc"
-	"github.com/taimaifika/service-context/component/ginc/middleware"
-	"github.com/taimaifika/service-context/component/otelc"
-	"github.com/taimaifika/service-context/component/scylladbc"
-	"github.com/taimaifika/service-context/component/slogc"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/ginc"
+	"github.com/taimaifika/service-context/v2/component/ginc/middleware"
+	"github.com/taimaifika/service-context/v2/component/otelc"
+	"github.com/taimaifika/service-context/v2/component/scylladbc"
+	"github.com/taimaifika/service-context/v2/component/slogc"
 )
 
 const serviceName = "simple-clean-architecture"
@@ -42,7 +43,7 @@ var rootCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		serviceCtx := newServiceCtx()
 
-		if err := serviceCtx.Load(); err != nil {
+		if err := serviceCtx.Load(context.Background()); err != nil {
 			slog.Error("Service context load error", "error", err)
 			panic(err)
 		}

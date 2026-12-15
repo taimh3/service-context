@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/taimaifika/service-context/examples/scylladbcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/entity"
 
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel"

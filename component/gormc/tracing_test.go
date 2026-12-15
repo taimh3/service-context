@@ -1,6 +1,7 @@
 package gormc
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ func newTracedSQLite(t *testing.T, includeQueryVars bool) (*gormDB, *tracetest.I
 	dbComp.GormOpt.isPluginOpenTelemetryMetrics = false
 	dbComp.GormOpt.isPluginOpenTelemetryQueryVars = includeQueryVars
 
-	if err := dbComp.Activate(nil); err != nil {
+	if err := dbComp.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 	if err := dbComp.GetDB().AutoMigrate(&sampleModel{}); err != nil {

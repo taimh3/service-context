@@ -2,12 +2,12 @@ package composer
 
 import (
 	"github.com/gin-gonic/gin"
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/examples/gormcomp/common"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/examples/gormcomp/common"
 
-	taskbiz "github.com/taimaifika/service-context/examples/gormcomp/services/task/biz"
-	taskrepo "github.com/taimaifika/service-context/examples/gormcomp/services/task/repository/pg"
-	taskapi "github.com/taimaifika/service-context/examples/gormcomp/services/task/transport/api"
+	taskbiz "github.com/taimaifika/service-context/v2/examples/gormcomp/services/task/biz"
+	taskrepo "github.com/taimaifika/service-context/v2/examples/gormcomp/services/task/repository/pg"
+	taskapi "github.com/taimaifika/service-context/v2/examples/gormcomp/services/task/transport/api"
 )
 
 type TaskService interface {

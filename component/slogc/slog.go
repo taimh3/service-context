@@ -11,7 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type config struct {
@@ -77,15 +77,15 @@ func (s *slogComponent) ID() string {
 	return s.id
 }
 
-func (s *slogComponent) InitFlags() {
-	flag.StringVar(&s.logLevel, s.id+"-log-level", "debug", "Log level: debug | info | warn | error . Default: debug")
-	flag.StringVar(&s.logFormat, s.id+"-log-format", "text", "Log format: json | text . Default: text")
-	flag.BoolVar(&s.addSource, s.id+"-log-source", false, "Add source file:line to every log record. Default: false")
+func (s *slogComponent) InitFlags(fs *flag.FlagSet) {
+	fs.StringVar(&s.logLevel, s.id+"-log-level", "debug", "Log level: debug | info | warn | error . Default: debug")
+	fs.StringVar(&s.logFormat, s.id+"-log-format", "text", "Log format: json | text . Default: text")
+	fs.BoolVar(&s.addSource, s.id+"-log-source", false, "Add source file:line to every log record. Default: false")
 }
 
 // Activate installs the logger as slog default.
 // Register this component before otelc so OTLP log export is added on top of it.
-func (s *slogComponent) Activate(_ sctx.ServiceContext) error {
+func (s *slogComponent) Activate(_ context.Context, _ sctx.ServiceContext) error {
 	level, err := ParseLogLevel(s.logLevel)
 	if err != nil {
 		return err
@@ -104,7 +104,7 @@ func (s *slogComponent) Activate(_ sctx.ServiceContext) error {
 	return nil
 }
 
-func (s *slogComponent) Stop() error {
+func (s *slogComponent) Stop(_ context.Context) error {
 	return nil
 }
 

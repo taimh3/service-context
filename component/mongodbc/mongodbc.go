@@ -10,7 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.opentelemetry.io/contrib/instrumentation/go.mongodb.org/mongo-driver/v2/mongo/otelmongo"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type config struct {
@@ -79,27 +79,27 @@ func (m *mongoDbComponent) ID() string {
 	return m.id
 }
 
-func (m *mongoDbComponent) InitFlags() {
-	flag.StringVar(&m.url, m.id+"-url", "mongodb://localhost:27017", "mongodb urls. default: mongodb://localhost:27017")
+func (m *mongoDbComponent) InitFlags(fs *flag.FlagSet) {
+	fs.StringVar(&m.url, m.id+"-url", "mongodb://localhost:27017", "mongodb urls. default: mongodb://localhost:27017")
 
-	flag.StringVar(&m.username, m.id+"-username", "", "mongodb username. default: ''")
-	flag.StringVar(&m.password, m.id+"-password", "", "mongodb password. default: ''")
-	flag.StringVar(&m.authMechanism, m.id+"-auth-mechanism", "SCRAM-SHA-256", "AuthMechanism supported values include SCRAM-SHA-256, SCRAM-SHA-1, MONGODB-CR, PLAIN, GSSAPI, MONGODB-X509, and MONGODB-AWS. default: 'SCRAM-SHA-256'")
-	flag.StringVar(&m.authSource, m.id+"-auth-source", "", "AuthSource. default: ''")
+	fs.StringVar(&m.username, m.id+"-username", "", "mongodb username. default: ''")
+	fs.StringVar(&m.password, m.id+"-password", "", "mongodb password. default: ''")
+	fs.StringVar(&m.authMechanism, m.id+"-auth-mechanism", "SCRAM-SHA-256", "AuthMechanism supported values include SCRAM-SHA-256, SCRAM-SHA-1, MONGODB-CR, PLAIN, GSSAPI, MONGODB-X509, and MONGODB-AWS. default: 'SCRAM-SHA-256'")
+	fs.StringVar(&m.authSource, m.id+"-auth-source", "", "AuthSource. default: ''")
 
-	flag.Uint64Var(&m.minPoolSize, m.id+"-min-pool-size", 10, "mongodb min pool size. default: 10")
-	flag.Uint64Var(&m.maxPoolSize, m.id+"-max-pool-size", 100, "mongodb max pool size. default: 100")
+	fs.Uint64Var(&m.minPoolSize, m.id+"-min-pool-size", 10, "mongodb min pool size. default: 10")
+	fs.Uint64Var(&m.maxPoolSize, m.id+"-max-pool-size", 100, "mongodb max pool size. default: 100")
 
-	flag.DurationVar(&m.timeout, m.id+"-timeout", 10*time.Second, "mongodb timeout. default: 10s")
-	flag.DurationVar(&m.connectionTimeout, m.id+"-connection-timeout", 30*time.Second, "mongodb connection timeout. default: 30s")
-	flag.DurationVar(&m.ServerSelectionTimeout, m.id+"-server-selection-timeout", 30*time.Second, "mongodb server selection timeout. default: 30s")
+	fs.DurationVar(&m.timeout, m.id+"-timeout", 10*time.Second, "mongodb timeout. default: 10s")
+	fs.DurationVar(&m.connectionTimeout, m.id+"-connection-timeout", 30*time.Second, "mongodb connection timeout. default: 30s")
+	fs.DurationVar(&m.ServerSelectionTimeout, m.id+"-server-selection-timeout", 30*time.Second, "mongodb server selection timeout. default: 30s")
 
 	// OTEL
-	flag.BoolVar(&m.isOpenTelemetry, m.id+"-otel", false, "enable OpenTelemetry instrumentation for MongoDB. default: false")
-	flag.BoolVar(&m.isCommandAttributeDisabled, m.id+"-otel-command-attribute-disabled", true, "disable command attribute injection. default: true")
+	fs.BoolVar(&m.isOpenTelemetry, m.id+"-otel", false, "enable OpenTelemetry instrumentation for MongoDB. default: false")
+	fs.BoolVar(&m.isCommandAttributeDisabled, m.id+"-otel-command-attribute-disabled", true, "disable command attribute injection. default: true")
 }
 
-func (m *mongoDbComponent) Activate(ctx sctx.ServiceContext) error {
+func (m *mongoDbComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
 	// create mongo client
 	opts := options.Client()
 	// set url
@@ -159,6 +159,6 @@ func (m *mongoDbComponent) Activate(ctx sctx.ServiceContext) error {
 	return nil
 }
 
-func (m *mongoDbComponent) Stop() error {
+func (m *mongoDbComponent) Stop(_ context.Context) error {
 	return nil
 }

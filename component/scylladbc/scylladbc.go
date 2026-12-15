@@ -1,6 +1,7 @@
 package scylladbc
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -9,7 +10,7 @@ import (
 
 	"github.com/gocql/gocql"
 	"github.com/scylladb/gocqlx/v3"
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type config struct {
@@ -49,22 +50,22 @@ func (s *scyllaDbComponent) ID() string {
 	return s.id
 }
 
-func (s *scyllaDbComponent) InitFlags() {
-	flag.StringVar(&s.hostsStr, s.id+"-hosts", "localhost:9042,localhost:9043,localhost:9044", "List of ScyllaDB hosts, not empty (e.g. localhost:9042,localhost:9043,localhost:9044)")
-	flag.StringVar(&s.config.username, s.id+"-username", "", "ScyllaDB username for authentication")
-	flag.StringVar(&s.config.password, s.id+"-password", "", "ScyllaDB password for authentication")
+func (s *scyllaDbComponent) InitFlags(fs *flag.FlagSet) {
+	fs.StringVar(&s.hostsStr, s.id+"-hosts", "localhost:9042,localhost:9043,localhost:9044", "List of ScyllaDB hosts, not empty (e.g. localhost:9042,localhost:9043,localhost:9044)")
+	fs.StringVar(&s.config.username, s.id+"-username", "", "ScyllaDB username for authentication")
+	fs.StringVar(&s.config.password, s.id+"-password", "", "ScyllaDB password for authentication")
 
-	flag.DurationVar(&s.config.timeout, s.id+"-timeout", 10*time.Second, "Timeout for ScyllaDB queries, e.g. 10s")
-	flag.DurationVar(&s.config.connectTimeout, s.id+"-connect-timeout", 10*time.Second, "Timeout for establishing a connection to ScyllaDB, e.g. 10s")
+	fs.DurationVar(&s.config.timeout, s.id+"-timeout", 10*time.Second, "Timeout for ScyllaDB queries, e.g. 10s")
+	fs.DurationVar(&s.config.connectTimeout, s.id+"-connect-timeout", 10*time.Second, "Timeout for establishing a connection to ScyllaDB, e.g. 10s")
 
-	flag.StringVar(&s.config.ks, s.id+"-keyspace", "", "ScyllaDB keyspace to use, not empty (e.g. catalog, admin, etc.)")
-	flag.StringVar(&s.config.ksClass, s.id+"-keyspace-class", "NetworkTopologyStrategy", "ScyllaDB keyspace replication class (e.g. SimpleStrategy, NetworkTopologyStrategy)")
-	flag.IntVar(&s.config.ksReplicationFactor, s.id+"-keyspace-replication-factor", 1, "ScyllaDB keyspace replication factor (e.g. 1 for SimpleStrategy)")
-	flag.BoolVar(&s.config.ksDisableInitialHostLookup, s.id+"-keyspace-disable-initial-host-lookup", true, "Disable initial host lookup for ScyllaDB keyspace")
-	flag.IntVar(&s.config.ksNumConns, s.id+"-keyspace-num-conns", 10, "Number of connections to use for ScyllaDB keyspace")
+	fs.StringVar(&s.config.ks, s.id+"-keyspace", "", "ScyllaDB keyspace to use, not empty (e.g. catalog, admin, etc.)")
+	fs.StringVar(&s.config.ksClass, s.id+"-keyspace-class", "NetworkTopologyStrategy", "ScyllaDB keyspace replication class (e.g. SimpleStrategy, NetworkTopologyStrategy)")
+	fs.IntVar(&s.config.ksReplicationFactor, s.id+"-keyspace-replication-factor", 1, "ScyllaDB keyspace replication factor (e.g. 1 for SimpleStrategy)")
+	fs.BoolVar(&s.config.ksDisableInitialHostLookup, s.id+"-keyspace-disable-initial-host-lookup", true, "Disable initial host lookup for ScyllaDB keyspace")
+	fs.IntVar(&s.config.ksNumConns, s.id+"-keyspace-num-conns", 10, "Number of connections to use for ScyllaDB keyspace")
 }
 
-func (s *scyllaDbComponent) Activate(ctx sctx.ServiceContext) error {
+func (s *scyllaDbComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
 	if s.hostsStr == "" || s.config.ks == "" {
 		return fmt.Errorf("hosts or keyspace not configured: hosts=%s, keyspace=%s", s.hostsStr, s.config.ks)
 	}
@@ -104,7 +105,7 @@ func (s *scyllaDbComponent) Activate(ctx sctx.ServiceContext) error {
 	return nil
 }
 
-func (s *scyllaDbComponent) Stop() error {
+func (s *scyllaDbComponent) Stop(_ context.Context) error {
 	return nil
 }
 

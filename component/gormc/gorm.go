@@ -1,6 +1,7 @@
 package gormc
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -8,8 +9,8 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/component/gormc/dialets"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/gormc/dialets"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/plugin/opentelemetry/tracing"
@@ -62,83 +63,83 @@ func (gdb *gormDB) ID() string {
 	return gdb.id
 }
 
-func (gdb *gormDB) InitFlags() {
+func (gdb *gormDB) InitFlags(fs *flag.FlagSet) {
 	prefix := gdb.prefix
 	if gdb.prefix != "" {
 		prefix += "-"
 	}
 
-	flag.StringVar(
+	fs.StringVar(
 		&gdb.dsn,
 		fmt.Sprintf("%sdb-dsn", prefix),
 		"",
 		"Database dsn",
 	)
 
-	flag.StringVar(
+	fs.StringVar(
 		&gdb.dbType,
 		fmt.Sprintf("%sdb-driver", prefix),
 		"mysql",
 		"Database driver (mysql, postgres, sqlite, mssql) - Default mysql",
 	)
 
-	flag.IntVar(
+	fs.IntVar(
 		&gdb.maxOpenConnections,
 		fmt.Sprintf("%sdb-max-conn", prefix),
 		30,
 		"maximum number of open connections to the database - Default 30",
 	)
 
-	flag.IntVar(
+	fs.IntVar(
 		&gdb.maxIdleConnections,
 		fmt.Sprintf("%sdb-max-ide-conn", prefix),
 		10,
 		"maximum number of database connections in the idle - Default 10",
 	)
 
-	flag.IntVar(
+	fs.IntVar(
 		&gdb.maxConnectionIdleTime,
 		fmt.Sprintf("%sdb-max-conn-ide-time", prefix),
 		3600,
 		"maximum amount of time a connection may be idle in seconds - Default 3600",
 	)
 
-	flag.StringVar(
+	fs.StringVar(
 		&gdb.logLevel,
 		fmt.Sprintf("%sdb-log-level", prefix),
 		"info",
 		"Log level info | debug | trace - Default info ; debug and trace will log all SQL queries",
 	)
 
-	flag.BoolVar(
+	fs.BoolVar(
 		&gdb.isKeepDefaultTransaction,
 		fmt.Sprintf("%sdb-keep-default-transaction", prefix),
 		false,
 		"Keep default transaction - Default false",
 	)
 
-	flag.BoolVar(
+	fs.BoolVar(
 		&gdb.isPrepareStmt,
 		fmt.Sprintf("%sdb-prepare-stmt", prefix),
 		false,
 		"Use prepared statement - Default false",
 	)
 
-	flag.BoolVar(
+	fs.BoolVar(
 		&gdb.isPluginOpenTelemetry,
 		fmt.Sprintf("%sdb-plugin-open-telemetry", prefix),
 		false,
 		"Enable OpenTelemetry tracing plugin - Default false",
 	)
 
-	flag.BoolVar(
+	fs.BoolVar(
 		&gdb.isPluginOpenTelemetryMetrics,
 		fmt.Sprintf("%sdb-plugin-open-telemetry-metrics", prefix),
 		true,
 		"Enable OpenTelemetry metrics plugin - Default true",
 	)
 
-	flag.BoolVar(
+	fs.BoolVar(
 		&gdb.isPluginOpenTelemetryQueryVars,
 		fmt.Sprintf("%sdb-plugin-open-telemetry-query-vars", prefix),
 		false,
@@ -146,7 +147,7 @@ func (gdb *gormDB) InitFlags() {
 	)
 }
 
-func (gdb *gormDB) Activate(_ sctx.ServiceContext) error {
+func (gdb *gormDB) Activate(_ context.Context, _ sctx.ServiceContext) error {
 	dbType := getDBType(gdb.dbType)
 	if dbType == GormDBTypeNotSupported {
 		return errors.WithStack(errors.New("Database type not supported."))
@@ -184,7 +185,7 @@ func (gdb *gormDB) tracingOptions() []tracing.Option {
 	return opts
 }
 
-func (gdb *gormDB) Stop() error {
+func (gdb *gormDB) Stop(_ context.Context) error {
 	return nil
 }
 

@@ -1,11 +1,12 @@
 package ginc
 
 import (
+	"context"
 	"flag"
 	"log/slog"
 
 	"github.com/gin-gonic/gin"
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 const (
@@ -36,7 +37,7 @@ func (gs *ginEngine) ID() string {
 	return gs.id
 }
 
-func (gs *ginEngine) Activate(sv sctx.ServiceContext) error {
+func (gs *ginEngine) Activate(_ context.Context, sv sctx.ServiceContext) error {
 	gs.name = sv.GetName()
 
 	if gs.ginMode == "release" {
@@ -49,16 +50,16 @@ func (gs *ginEngine) Activate(sv sctx.ServiceContext) error {
 	return nil
 }
 
-func (gs *ginEngine) Stop() error {
+func (gs *ginEngine) Stop(_ context.Context) error {
 	return nil
 }
 
-func (gs *ginEngine) InitFlags() {
-	if flag.Lookup("gin-port") == nil {
-		flag.IntVar(&gs.Config.port, "gin-port", defaultPort, "gin server port. Default 3000")
+func (gs *ginEngine) InitFlags(fs *flag.FlagSet) {
+	if fs.Lookup("gin-port") == nil {
+		fs.IntVar(&gs.Config.port, "gin-port", defaultPort, "gin server port. Default 3000")
 	}
-	if flag.Lookup("gin-mode") == nil {
-		flag.StringVar(&gs.Config.ginMode, "gin-mode", defaultMode, "gin mode (debug | release). Default debug")
+	if fs.Lookup("gin-mode") == nil {
+		fs.StringVar(&gs.Config.ginMode, "gin-mode", defaultMode, "gin mode (debug | release). Default debug")
 	}
 }
 

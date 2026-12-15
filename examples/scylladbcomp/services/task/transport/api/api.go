@@ -3,10 +3,10 @@ package api
 import (
 	"context"
 
-	"github.com/taimaifika/service-context/examples/scylladbcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/entity"
 
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/core"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/core"
 )
 
 type Biz interface {

@@ -3,7 +3,7 @@ package biz
 import (
 	"context"
 
-	"github.com/taimaifika/service-context/examples/scylladbcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/entity"
 	"go.opentelemetry.io/otel"
 )
 

@@ -8,7 +8,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/pkg/errors"
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 const (
@@ -35,15 +35,15 @@ func (j *jwtx) ID() string {
 	return j.id
 }
 
-func (j *jwtx) InitFlags() {
-	flag.StringVar(
+func (j *jwtx) InitFlags(fs *flag.FlagSet) {
+	fs.StringVar(
 		&j.secret,
 		"jwt-secret",
 		defaultSecret,
 		"Secret key to sign JWT",
 	)
 
-	flag.IntVar(
+	fs.IntVar(
 		&j.expireTokenInSeconds,
 		"jwt-exp-secs",
 		defaultExpireTokenInSeconds,
@@ -51,7 +51,7 @@ func (j *jwtx) InitFlags() {
 	)
 }
 
-func (j *jwtx) Activate(_ sctx.ServiceContext) error {
+func (j *jwtx) Activate(_ context.Context, _ sctx.ServiceContext) error {
 	if len(j.secret) < 32 {
 		return errors.WithStack(ErrSecretKeyNotValid)
 	}
@@ -63,7 +63,7 @@ func (j *jwtx) Activate(_ sctx.ServiceContext) error {
 	return nil
 }
 
-func (j *jwtx) Stop() error {
+func (j *jwtx) Stop(_ context.Context) error {
 	return nil
 }
 

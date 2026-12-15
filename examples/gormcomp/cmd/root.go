@@ -15,14 +15,14 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 
-	"github.com/taimaifika/service-context/component/ginc"
-	"github.com/taimaifika/service-context/component/ginc/middleware"
-	"github.com/taimaifika/service-context/component/gormc"
-	"github.com/taimaifika/service-context/component/otelc"
-	"github.com/taimaifika/service-context/component/slogc"
-	composer "github.com/taimaifika/service-context/examples/gormcomp/components"
+	"github.com/taimaifika/service-context/v2/component/ginc"
+	"github.com/taimaifika/service-context/v2/component/ginc/middleware"
+	"github.com/taimaifika/service-context/v2/component/gormc"
+	"github.com/taimaifika/service-context/v2/component/otelc"
+	"github.com/taimaifika/service-context/v2/component/slogc"
+	composer "github.com/taimaifika/service-context/v2/examples/gormcomp/components"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 var serviceContextName = "service-context-gorm"
@@ -60,7 +60,7 @@ var rootCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		serviceCtx := newServiceCtx()
 
-		if err := serviceCtx.Load(); err != nil {
+		if err := serviceCtx.Load(context.Background()); err != nil {
 			log.Fatal(err)
 		}
 		ginComp := serviceCtx.MustGet("gin").(GINginComponent)

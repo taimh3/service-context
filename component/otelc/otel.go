@@ -29,7 +29,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 // Default values for configuration.
@@ -145,35 +145,35 @@ func (oc *otelComponent) ID() string {
 	return oc.id
 }
 
-func (oc *otelComponent) InitFlags() {
+func (oc *otelComponent) InitFlags(fs *flag.FlagSet) {
 
-	flag.BoolVar(&oc.isEnabled, oc.prefix+"-is-enabled", defaultIsEnabled, "Enable otel service")
+	fs.BoolVar(&oc.isEnabled, oc.prefix+"-is-enabled", defaultIsEnabled, "Enable otel service")
 
 	// otel attributes
 	// OTEL_SERVICE_NAME
-	flag.StringVar(&oc.serviceName, oc.prefix+"-service-name", defaultNameService, "The service name must be the same APP_NAME in .env")
+	fs.StringVar(&oc.serviceName, oc.prefix+"-service-name", defaultNameService, "The service name must be the same APP_NAME in .env")
 	// OTEL_SERVICE_VERSION
-	flag.StringVar(&oc.serviceVersion, oc.prefix+"-service-version", defaultVersion, "The service version must be the same release, e.g. 1.0.0")
+	fs.StringVar(&oc.serviceVersion, oc.prefix+"-service-version", defaultVersion, "The service version must be the same release, e.g. 1.0.0")
 	// OTEL_ENVIRONMENT
-	flag.StringVar(&oc.environment, oc.prefix+"-environment", defaultEnvironment, "The environment name, e.g. development, staging, and production")
+	fs.StringVar(&oc.environment, oc.prefix+"-environment", defaultEnvironment, "The environment name, e.g. development, staging, and production")
 
 	// otel exporter
 	// OTEL_EXPORTER_OTLP_PROTOCOL
-	flag.StringVar(&oc.exporterOtlpProtocol, oc.prefix+"-exporter-otlp-protocol", defaultOtelProtocol, "Otel protocol: grpc | http | http/protobuf (http/protobuf = http)")
+	fs.StringVar(&oc.exporterOtlpProtocol, oc.prefix+"-exporter-otlp-protocol", defaultOtelProtocol, "Otel protocol: grpc | http | http/protobuf (http/protobuf = http)")
 	// OTEL_EXPORTER_OTLP_ENDPOINT
-	flag.StringVar(&oc.exporterOtlpEndpoint, oc.prefix+"-exporter-otlp-endpoint", "", "Otel otlp endpoint, e.g. http://localhost:4317")
+	fs.StringVar(&oc.exporterOtlpEndpoint, oc.prefix+"-exporter-otlp-endpoint", "", "Otel otlp endpoint, e.g. http://localhost:4317")
 
 	// otel features
-	flag.BoolVar(&oc.isEnabledTrace, oc.prefix+"-is-enabled-trace", true, "Enable otel trace")
-	flag.BoolVar(&oc.isEnabledMetric, oc.prefix+"-is-enabled-metric", true, "Enable otel metric")
-	flag.BoolVar(&oc.isEnabledLog, oc.prefix+"-is-enabled-log", true, "Enable otel log")
+	fs.BoolVar(&oc.isEnabledTrace, oc.prefix+"-is-enabled-trace", true, "Enable otel trace")
+	fs.BoolVar(&oc.isEnabledMetric, oc.prefix+"-is-enabled-metric", true, "Enable otel metric")
+	fs.BoolVar(&oc.isEnabledLog, oc.prefix+"-is-enabled-log", true, "Enable otel log")
 
 	// tuning
-	flag.Float64Var(&oc.tracesSamplerRatio, oc.prefix+"-traces-sampler-ratio", defaultSamplerRatio, "Fraction of new traces to sample, 0..1 (parent-based). Default 1")
-	flag.DurationVar(&oc.metricExportInterval, oc.prefix+"-metric-export-interval", defaultMetricInterval, "Metric export interval, e.g. 60s. Default 1m")
+	fs.Float64Var(&oc.tracesSamplerRatio, oc.prefix+"-traces-sampler-ratio", defaultSamplerRatio, "Fraction of new traces to sample, 0..1 (parent-based). Default 1")
+	fs.DurationVar(&oc.metricExportInterval, oc.prefix+"-metric-export-interval", defaultMetricInterval, "Metric export interval, e.g. 60s. Default 1m")
 }
 
-func (oc *otelComponent) Activate(sv sctx.ServiceContext) error {
+func (oc *otelComponent) Activate(_ context.Context, sv sctx.ServiceContext) error {
 	// otel is not enabled
 	if !oc.isEnabled {
 		return nil
@@ -200,7 +200,7 @@ func (oc *otelComponent) Activate(sv sctx.ServiceContext) error {
 }
 
 // Stop flushes and shuts down the providers. It is a no-op when otel is disabled.
-func (oc *otelComponent) Stop() error {
+func (oc *otelComponent) Stop(_ context.Context) error {
 	if oc.shutdown == nil {
 		return nil
 	}

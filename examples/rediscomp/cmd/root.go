@@ -14,15 +14,15 @@ import (
 	"github.com/spf13/cobra"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/component/ginc"
-	"github.com/taimaifika/service-context/component/ginc/middleware"
-	"github.com/taimaifika/service-context/component/otelc"
-	"github.com/taimaifika/service-context/component/redisc"
-	"github.com/taimaifika/service-context/component/slogc"
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/rediscomp/common"
-	composer "github.com/taimaifika/service-context/examples/rediscomp/components"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/ginc"
+	"github.com/taimaifika/service-context/v2/component/ginc/middleware"
+	"github.com/taimaifika/service-context/v2/component/otelc"
+	"github.com/taimaifika/service-context/v2/component/redisc"
+	"github.com/taimaifika/service-context/v2/component/slogc"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/rediscomp/common"
+	composer "github.com/taimaifika/service-context/v2/examples/rediscomp/components"
 )
 
 var serviceContextName = "service-context-redis"
@@ -42,7 +42,7 @@ var rootCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		serviceCtx := newServiceCtx()
 
-		if err := serviceCtx.Load(); err != nil {
+		if err := serviceCtx.Load(context.Background()); err != nil {
 			slog.Error("load service context error", "error", err)
 			panic(err)
 		}
@@ -124,7 +124,7 @@ var rootCmd = &cobra.Command{
 		if err := srv.Shutdown(ctx); err != nil {
 			slog.Error("server shutdown error", "error", err)
 		}
-		_ = serviceCtx.Stop()
+		_ = serviceCtx.Stop(context.Background())
 		slog.Info("server exited")
 	},
 }

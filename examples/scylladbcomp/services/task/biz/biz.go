@@ -3,8 +3,8 @@ package biz
 import (
 	"context"
 
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/scylladbcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/entity"
 )
 
 type TaskScyllaRepository interface {

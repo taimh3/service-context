@@ -1,6 +1,8 @@
 package kafkac
 
 import (
+	"context"
+	"flag"
 	"testing"
 	"time"
 )
@@ -11,7 +13,7 @@ func TestKafkaComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected ID 'kafka', got '%s'", comp.ID())
 	}
 
-	comp.InitFlags()
+	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
 	if comp.config.AddrsStr != "localhost:9092" {
 		t.Fatalf("expected default AddrsStr 'localhost:9092', got '%s'", comp.config.AddrsStr)
@@ -27,7 +29,7 @@ func TestKafkaComponentLifecycle(t *testing.T) {
 		t.Fatal("expected nil producer before activate")
 	}
 
-	if err := comp.Stop(); err != nil {
+	if err := comp.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop error: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,9 +21,9 @@ func TestHTTPComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected ID 'http', got %s", comp.ID())
 	}
 
-	comp.InitFlags()
+	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
-	if err := comp.Activate(nil); err != nil {
+	if err := comp.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 
@@ -30,7 +31,7 @@ func TestHTTPComponentLifecycle(t *testing.T) {
 		t.Fatal("expected non-nil http client")
 	}
 
-	if err := comp.Stop(); err != nil {
+	if err := comp.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop error: %v", err)
 	}
 }
@@ -61,8 +62,8 @@ func TestHTTPComponentMakeRequest(t *testing.T) {
 	defer server.Close()
 
 	comp := NewHTTPComponent("http2")
-	comp.InitFlags()
-	_ = comp.Activate(nil)
+	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
+	_ = comp.Activate(context.Background(), nil)
 
 	t.Run("GET Request without output unmarshal", func(t *testing.T) {
 		header := make(http.Header)

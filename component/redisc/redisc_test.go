@@ -1,6 +1,7 @@
 package redisc
 
 import (
+	"flag"
 	"testing"
 )
 
@@ -59,5 +60,5 @@ func TestNewRedisComponent(t *testing.T) {
 		t.Errorf("expected OpenTelemetry flags to be true")
 	}
 
-	rc.InitFlags()
+	rc.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 }

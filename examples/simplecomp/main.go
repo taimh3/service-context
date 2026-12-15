@@ -1,9 +1,10 @@
 package main
 
 import (
+	"context"
 	"log"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type CanGetValue interface {
@@ -18,7 +19,7 @@ func main() {
 		sctx.WithComponent(NewSimpleComponent(compId)),
 	)
 
-	if err := serviceCtx.Load(); err != nil {
+	if err := serviceCtx.Load(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 
@@ -26,5 +27,5 @@ func main() {
 
 	log.Println(comp.GetValue())
 
-	_ = serviceCtx.Stop()
+	_ = serviceCtx.Stop(context.Background())
 }

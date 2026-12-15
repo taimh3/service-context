@@ -1,8 +1,11 @@
 package cmd
 
 import (
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/examples/scylladbcomp/common"
+	"context"
+	"flag"
+
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/common"
 )
 
 type config struct {
@@ -16,13 +19,13 @@ func (c *config) ID() string {
 	return common.KeyCompConf
 }
 
-func (c *config) InitFlags() {
+func (c *config) InitFlags(_ *flag.FlagSet) {
 }
 
-func (c *config) Activate(_ sctx.ServiceContext) error {
+func (c *config) Activate(_ context.Context, _ sctx.ServiceContext) error {
 	return nil
 }
 
-func (c *config) Stop() error {
+func (c *config) Stop(_ context.Context) error {
 	return nil
 }

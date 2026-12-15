@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/component/ginc"
-	"github.com/taimaifika/service-context/component/ginc/middleware"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/ginc"
+	"github.com/taimaifika/service-context/v2/component/ginc/middleware"
 )
 
 type GINComponent interface {
@@ -30,7 +30,7 @@ func main() {
 		sctx.WithComponent(ginc.NewGin(compId)),
 	)
 
-	if err := serviceCtx.Load(); err != nil {
+	if err := serviceCtx.Load(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 
@@ -80,7 +80,7 @@ func main() {
 	<-ctx.Done()
 	slog.Info("timeout of 5 seconds.")
 
-	_ = serviceCtx.Stop()
+	_ = serviceCtx.Stop(context.Background())
 	slog.Info("Server exited")
 }
 
