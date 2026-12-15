@@ -1,81 +1,141 @@
+// Package httpc provides an instrumented, pooled HTTP client component.
 package httpc
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
-	sctx "github.com/taimaifika/service-context/v2"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
+const (
+	tracerName = "github.com/taimaifika/service-context/v2/component/httpc"
+	// maxTracedBody caps request/response bodies recorded on spans.
+	maxTracedBody = 4 << 10
+)
+
+// ErrResponseTooLarge is returned when a response body exceeds -<id>-max-response-bytes.
+var ErrResponseTooLarge = errors.New("httpc: response body too large")
+
 type config struct {
-	timeout         time.Duration
-	maxIdleConn     int
-	idleConnTimeout time.Duration
+	timeout             time.Duration
+	maxIdleConns        int
+	maxIdleConnsPerHost int
+	idleConnTimeout     time.Duration
+	proxy               string
+	maxResponseBytes    int64
 }
 
-type HTTPComponent struct {
+// Component is an HTTP client with connection pooling and OpenTelemetry
+// instrumentation. Use one component per upstream/proxy configuration.
+type Component struct {
 	id string
-	*config
-
+	config
 	client *http.Client
 }
 
-func NewHTTPComponent(id string) *HTTPComponent {
-	return &HTTPComponent{
-		id:     id,
-		config: new(config),
+type Option func(*Component)
+
+func WithTimeout(d time.Duration) Option { return func(c *Component) { c.timeout = d } }
+
+// WithProxy routes every request through proxyURL (e.g. http://user:pass@host:3128).
+func WithProxy(proxyURL string) Option { return func(c *Component) { c.proxy = proxyURL } }
+
+func WithMaxIdleConnsPerHost(n int) Option {
+	return func(c *Component) { c.maxIdleConnsPerHost = n }
+}
+
+func WithMaxResponseBytes(n int64) Option {
+	return func(c *Component) { c.maxResponseBytes = n }
+}
+
+func New(id string, opts ...Option) *Component {
+	c := &Component{
+		id: id,
+		config: config{
+			timeout:             5 * time.Second,
+			maxIdleConns:        100,
+			maxIdleConnsPerHost: 10,
+			idleConnTimeout:     90 * time.Second,
+			maxResponseBytes:    10 << 20,
+		},
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
-func (h *HTTPComponent) ID() string {
-	return h.id
+func (c *Component) ID() string { return c.id }
+
+func (c *Component) InitFlags(fs *flag.FlagSet) {
+	p := c.id + "-"
+	fs.DurationVar(&c.timeout, p+"timeout", c.timeout, "Default request timeout (0 = none)")
+	fs.IntVar(&c.maxIdleConns, p+"max-idle-conns", c.maxIdleConns, "Maximum idle connections across all hosts")
+	fs.IntVar(&c.maxIdleConnsPerHost, p+"max-idle-conns-per-host", c.maxIdleConnsPerHost, "Maximum idle connections per host")
+	fs.DurationVar(&c.idleConnTimeout, p+"idle-conn-timeout", c.idleConnTimeout, "How long an idle connection is kept")
+	fs.StringVar(&c.proxy, p+"proxy", c.proxy, "Proxy URL; empty uses HTTP_PROXY/HTTPS_PROXY/NO_PROXY")
+	fs.Int64Var(&c.maxResponseBytes, p+"max-response-bytes", c.maxResponseBytes, "Maximum response body size read by Do (0 = unlimited)")
 }
 
-func (h *HTTPComponent) InitFlags(fs *flag.FlagSet) {
-	fs.DurationVar(&h.timeout, h.id+"-timeout", time.Second*5, "req http timeout")
-	fs.IntVar(&h.maxIdleConn, h.id+"-max-idle-conn", 100, "max idle connections for http client")
-	fs.DurationVar(&h.idleConnTimeout, h.id+"-idle-conn-timeout", 90*time.Second, "idle connection timeout for http client")
-}
-
-func (h *HTTPComponent) Activate(_ context.Context, _ sctx.ServiceContext) error {
-	h.client = &http.Client{
-		Timeout: h.timeout,
-		Transport: otelhttp.NewTransport(
-			&http.Transport{
-				MaxIdleConns:       h.config.maxIdleConn,
-				IdleConnTimeout:    h.config.idleConnTimeout,
-				DisableCompression: true,
-			},
-		),
+func (c *Component) Activate(_ context.Context, _ sctx.ServiceContext) error {
+	proxy := http.ProxyFromEnvironment
+	if c.proxy != "" {
+		u, err := url.Parse(c.proxy)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("httpc %s: invalid proxy URL %q", c.id, c.proxy)
+		}
+		proxy = http.ProxyURL(u)
 	}
 
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.Proxy = proxy
+	base.MaxIdleConns = c.maxIdleConns
+	base.MaxIdleConnsPerHost = c.maxIdleConnsPerHost
+	base.IdleConnTimeout = c.idleConnTimeout
+
+	c.client = &http.Client{
+		Timeout:   c.timeout,
+		Transport: otelhttp.NewTransport(base),
+	}
 	return nil
 }
 
-func (h *HTTPComponent) Stop(_ context.Context) error {
+func (c *Component) Stop(_ context.Context) error {
+	if c.client != nil {
+		c.client.CloseIdleConnections()
+	}
 	return nil
 }
 
-func (h *HTTPComponent) GetHttpClient() *http.Client {
-	return h.client
-}
+// Client returns the underlying instrumented *http.Client.
+func (c *Component) Client() *http.Client { return c.client }
 
-type ReqOption struct {
-	Body         io.Reader
-	Header       http.Header
-	Timeout      time.Duration
-	TraceReqBody bool
+// Request describes a call made with Do.
+type Request struct {
+	Method string
+	URL    string
+	Body   io.Reader
+	Header http.Header
+	// Timeout overrides the client timeout for this call when > 0.
+	Timeout time.Duration
+	// TraceBody records request and response bodies (truncated) on the span.
+	// Do not enable for payloads that may carry credentials or personal data.
+	TraceBody bool
 }
 
 type Response struct {
@@ -84,186 +144,101 @@ type Response struct {
 	Body       []byte
 }
 
-func (h *HTTPComponent) MakeRequest(ctx context.Context, method string, reqUrl string, opt *ReqOption, output interface{}) (*Response, error) {
-	ctx, span := otel.Tracer("httpClient").Start(ctx, "MakeRequest")
-	defer span.End()
-
-	if opt == nil {
-		opt = &ReqOption{}
-	}
-
-	if opt.Body != nil {
-		bodyBytes, err := io.ReadAll(opt.Body)
+// Do sends req and reads the whole response body. When out is non-nil and the
+// body is not empty, the body is JSON-decoded into out. Non-2xx statuses are
+// not errors: check Response.StatusCode.
+func (c *Component) Do(ctx context.Context, req Request, out any) (resp *Response, err error) {
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "httpc.Do",
+		trace.WithAttributes(attribute.String("http.request.method", req.Method)))
+	defer func() {
 		if err != nil {
-			return nil, err
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
 		}
-		// Create a new reader for the request since we consumed the original
-		opt.Body = bytes.NewReader(bodyBytes)
-		if opt.TraceReqBody {
-			span.SetAttributes(
-				attribute.String("http.request.body", string(bodyBytes)),
-				attribute.String("http.request.body.size", strconv.Itoa(len(bodyBytes))),
-			)
-		}
+		span.End()
+	}()
+
+	if req.Method == "" {
+		req.Method = http.MethodGet
 	}
 
-	// Apply timeout if specified in options
-	if opt.Timeout > 0 {
+	body := req.Body
+	if req.TraceBody && body != nil {
+		b, err := io.ReadAll(body)
+		if err != nil {
+			return nil, fmt.Errorf("httpc: read request body: %w", err)
+		}
+		span.SetAttributes(
+			attribute.String("http.request.body", truncate(b)),
+			attribute.Int("http.request.body.size", len(b)),
+		)
+		body = bytes.NewReader(b)
+	}
+
+	if req.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, opt.Timeout)
+		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
 		defer cancel()
 	}
 
-	// Create the HTTP request
-	req, err := http.NewRequestWithContext(ctx, method, reqUrl, opt.Body)
+	httpReq, err := http.NewRequestWithContext(ctx, req.Method, req.URL, body)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		span.RecordError(err)
-		return nil, err
+		return nil, fmt.Errorf("httpc: build request: %w", err)
+	}
+	for key, values := range req.Header {
+		for _, v := range values {
+			httpReq.Header.Add(key, v)
+		}
 	}
 
-	// Add headers to the request
-	for key, arr := range opt.Header {
-		for _, value := range arr {
-			req.Header.Add(key, value)
-		}
-	}
-	resp, err := h.client.Do(req)
+	httpResp, err := c.client.Do(httpReq)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("httpc: %s %s: %w", req.Method, httpReq.URL.Redacted(), err)
 	}
-	// Read response body
-	buffer, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	// Close response body
-	defer func() {
-		if clsErr := resp.Body.Close(); clsErr != nil {
-			err = clsErr
-		}
-	}()
+	defer func() { _ = httpResp.Body.Close() }()
 
-	// If output is provided, unmarshal the response body into it
-	if output != nil {
-		if err = json.Unmarshal(buffer, &output); err != nil {
-			return nil, err
-		}
+	span.SetAttributes(attribute.Int("http.response.status_code", httpResp.StatusCode))
+	if httpResp.StatusCode >= 500 {
+		span.SetStatus(codes.Error, httpResp.Status)
 	}
-	if opt.TraceReqBody {
+
+	buf, err := c.readBody(httpResp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if req.TraceBody {
 		span.SetAttributes(
-			attribute.Int("http.response.status_code", resp.StatusCode),
-			attribute.String("http.response.body", string(buffer)),
-			attribute.String("http.response.body.size", strconv.Itoa(len(buffer))),
+			attribute.String("http.response.body", truncate(buf)),
+			attribute.Int("http.response.body.size", len(buf)),
 		)
 	}
-	// Return response
-	return &Response{
-		StatusCode: resp.StatusCode,
-		Body:       buffer,
-		Header:     resp.Header.Clone(),
-	}, err
+
+	resp = &Response{StatusCode: httpResp.StatusCode, Header: httpResp.Header, Body: buf}
+	if out != nil && len(buf) > 0 {
+		if err := json.Unmarshal(buf, out); err != nil {
+			return resp, fmt.Errorf("httpc: decode response (status %d): %w", httpResp.StatusCode, err)
+		}
+	}
+	return resp, nil
 }
 
-func (h *HTTPComponent) MakeRequestWithProxy(ctx context.Context, method string, reqUrl string, proxy string, opt *ReqOption, output interface{}) (*Response, error) {
-	ctx, span := otel.Tracer("httpClient").Start(ctx, "MakeRequestWithProxy")
-	defer span.End()
-
-	if opt == nil {
-		opt = &ReqOption{}
+func (c *Component) readBody(r io.Reader) ([]byte, error) {
+	if c.maxResponseBytes <= 0 {
+		return io.ReadAll(r)
 	}
-
-	if opt.Body != nil {
-		bodyBytes, err := io.ReadAll(opt.Body)
-		if err != nil {
-			return nil, err
-		}
-		// Create a new reader for the request since we consumed the original
-		opt.Body = bytes.NewReader(bodyBytes)
-		if opt.TraceReqBody {
-			span.SetAttributes(
-				attribute.String("http.request.body", string(bodyBytes)),
-				attribute.String("http.request.body.size", strconv.Itoa(len(bodyBytes))),
-			)
-		}
-	}
-
-	// Apply timeout if specified in options
-	if opt.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, opt.Timeout)
-		defer cancel()
-	}
-
-	// Create the HTTP request
-	req, err := http.NewRequestWithContext(ctx, method, reqUrl, opt.Body)
+	buf, err := io.ReadAll(io.LimitReader(r, c.maxResponseBytes+1))
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		span.RecordError(err)
-		return nil, err
+		return nil, fmt.Errorf("httpc: read response body: %w", err)
 	}
+	if int64(len(buf)) > c.maxResponseBytes {
+		return nil, ErrResponseTooLarge
+	}
+	return buf, nil
+}
 
-	// Add headers to the request
-	for key, arr := range opt.Header {
-		for _, value := range arr {
-			req.Header.Add(key, value)
-		}
+func truncate(b []byte) string {
+	if len(b) > maxTracedBody {
+		return string(b[:maxTracedBody]) + "...(truncated)"
 	}
-
-	// Create a new HTTP client with the proxy settings
-	clientWithProxy := &http.Client{
-		Timeout: h.timeout,
-		Transport: otelhttp.NewTransport(
-			&http.Transport{
-				MaxIdleConns:       h.config.maxIdleConn,
-				IdleConnTimeout:    h.config.idleConnTimeout,
-				DisableCompression: true,
-				Proxy: func(_ *http.Request) (*url.URL, error) {
-					proxy, err := url.Parse(proxy)
-					if err != nil {
-						span.SetStatus(codes.Error, err.Error())
-						span.RecordError(err)
-						return nil, err
-					}
-					return proxy, nil
-				},
-			}),
-	}
-
-	// Make the HTTP request using the client with proxy
-	resp, err := clientWithProxy.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	// Read response body
-	buffer, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	// Close response body
-	defer func() {
-		if clsErr := resp.Body.Close(); clsErr != nil {
-			err = clsErr
-		}
-	}()
-
-	// If output is provided, unmarshal the response body into it
-	if output != nil {
-		if err = json.Unmarshal(buffer, &output); err != nil {
-			return nil, err
-		}
-	}
-	if opt.TraceReqBody {
-		span.SetAttributes(
-			attribute.Int("http.response.status_code", resp.StatusCode),
-			attribute.String("http.response.body", string(buffer)),
-			attribute.String("http.response.body.size", strconv.Itoa(len(buffer))),
-		)
-	}
-	// Return response
-	return &Response{
-		StatusCode: resp.StatusCode,
-		Body:       buffer,
-		Header:     resp.Header.Clone(),
-	}, err
+	return string(b)
 }
