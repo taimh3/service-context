@@ -10,7 +10,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type config struct {
@@ -154,45 +154,45 @@ func (r *redisComponent) ID() string {
 	return r.id
 }
 
-func (r *redisComponent) InitFlags() {
-	if flag.Lookup(r.id+"-url") == nil {
-		flag.StringVar(&r.url, r.id+"-url", "localhost-0:6379,localhost-1:6379,localhost-2:6379", "redis urls. default: localhost-0:6379,localhost-1:6379,localhost-2:6379")
+func (r *redisComponent) InitFlags(fs *flag.FlagSet) {
+	if fs.Lookup(r.id+"-url") == nil {
+		fs.StringVar(&r.url, r.id+"-url", "localhost-0:6379,localhost-1:6379,localhost-2:6379", "redis urls. default: localhost-0:6379,localhost-1:6379,localhost-2:6379")
 	}
-	if flag.Lookup(r.id+"-username") == nil {
-		flag.StringVar(&r.username, r.id+"-username", "", "redis username. default: ''")
+	if fs.Lookup(r.id+"-username") == nil {
+		fs.StringVar(&r.username, r.id+"-username", "", "redis username. default: ''")
 	}
-	if flag.Lookup(r.id+"-password") == nil {
-		flag.StringVar(&r.password, r.id+"-password", "", "redis password. default: ''")
+	if fs.Lookup(r.id+"-password") == nil {
+		fs.StringVar(&r.password, r.id+"-password", "", "redis password. default: ''")
 	}
-	if flag.Lookup(r.id+"-db") == nil {
-		flag.IntVar(&r.db, r.id+"-db", 0, "redis database index (standalone mode only). default: 0")
+	if fs.Lookup(r.id+"-db") == nil {
+		fs.IntVar(&r.db, r.id+"-db", 0, "redis database index (standalone mode only). default: 0")
 	}
-	if flag.Lookup(r.id+"-protocol") == nil {
-		flag.IntVar(&r.protocol, r.id+"-protocol", 0, "redis protocol (0: auto, 2: RESP2, 3: RESP3). default: 0")
+	if fs.Lookup(r.id+"-protocol") == nil {
+		fs.IntVar(&r.protocol, r.id+"-protocol", 0, "redis protocol (0: auto, 2: RESP2, 3: RESP3). default: 0")
 	}
-	if flag.Lookup(r.id+"-is-cluster") == nil {
-		flag.BoolVar(&r.isCluster, r.id+"-is-cluster", true, "redis cluster mode (true for cluster, false for standalone). default: true")
+	if fs.Lookup(r.id+"-is-cluster") == nil {
+		fs.BoolVar(&r.isCluster, r.id+"-is-cluster", true, "redis cluster mode (true for cluster, false for standalone). default: true")
 	}
-	if flag.Lookup(r.id+"-disable-identity") == nil {
-		flag.BoolVar(&r.disableIdentity, r.id+"-disable-identity", true, "disable CLIENT SETINFO command on connection init (for Redis < 7.2). default: true")
+	if fs.Lookup(r.id+"-disable-identity") == nil {
+		fs.BoolVar(&r.disableIdentity, r.id+"-disable-identity", true, "disable CLIENT SETINFO command on connection init (for Redis < 7.2). default: true")
 	}
-	if flag.Lookup(r.id+"-disable-maint-notifications") == nil {
-		flag.BoolVar(&r.disableMaintNotifications, r.id+"-disable-maint-notifications", true, "disable CLIENT MAINT_NOTIFICATIONS command on connect. default: true")
+	if fs.Lookup(r.id+"-disable-maint-notifications") == nil {
+		fs.BoolVar(&r.disableMaintNotifications, r.id+"-disable-maint-notifications", true, "disable CLIENT MAINT_NOTIFICATIONS command on connect. default: true")
 	}
 
 	// OpenTelemetry flags
-	if flag.Lookup(r.id+"-is-otel") == nil {
-		flag.BoolVar(&r.isOpenTelemetry, r.id+"-is-otel", false, "enable OpenTelemetry instrumentation. default: false")
+	if fs.Lookup(r.id+"-is-otel") == nil {
+		fs.BoolVar(&r.isOpenTelemetry, r.id+"-is-otel", false, "enable OpenTelemetry instrumentation. default: false")
 	}
-	if flag.Lookup(r.id+"-is-otel-traces") == nil {
-		flag.BoolVar(&r.isOpenTelemetryTraces, r.id+"-is-otel-traces", false, "enable OpenTelemetry tracing instrumentation. default: false")
+	if fs.Lookup(r.id+"-is-otel-traces") == nil {
+		fs.BoolVar(&r.isOpenTelemetryTraces, r.id+"-is-otel-traces", false, "enable OpenTelemetry tracing instrumentation. default: false")
 	}
-	if flag.Lookup(r.id+"-is-otel-metrics") == nil {
-		flag.BoolVar(&r.isOpenTelemetryMetrics, r.id+"-is-otel-metrics", false, "enable OpenTelemetry metrics instrumentation. default: false")
+	if fs.Lookup(r.id+"-is-otel-metrics") == nil {
+		fs.BoolVar(&r.isOpenTelemetryMetrics, r.id+"-is-otel-metrics", false, "enable OpenTelemetry metrics instrumentation. default: false")
 	}
 }
 
-func (r *redisComponent) Activate(ctx sctx.ServiceContext) error {
+func (r *redisComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
 	addrs := strings.Split(r.url, ",")
 
 	if r.isCluster {
@@ -292,7 +292,7 @@ func (r *redisComponent) Activate(ctx sctx.ServiceContext) error {
 	return nil
 }
 
-func (r *redisComponent) Stop() error {
+func (r *redisComponent) Stop(_ context.Context) error {
 	if r.universalClient != nil {
 		return r.universalClient.Close()
 	}

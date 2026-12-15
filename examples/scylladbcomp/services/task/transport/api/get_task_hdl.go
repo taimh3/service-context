@@ -3,10 +3,10 @@ package api
 import (
 	"net/http"
 
-	"github.com/taimaifika/service-context/examples/scylladbcomp/common"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/common"
 
 	"github.com/gin-gonic/gin"
-	"github.com/taimaifika/service-context/core"
+	"github.com/taimaifika/service-context/v2/core"
 	"go.opentelemetry.io/otel"
 )
 

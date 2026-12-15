@@ -3,8 +3,8 @@ package biz
 import (
 	"context"
 
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/gormcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/gormcomp/services/task/entity"
 	"go.opentelemetry.io/otel"
 )
 

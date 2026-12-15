@@ -10,7 +10,7 @@ import (
 	"github.com/IBM/sarama"
 	"go.opentelemetry.io/otel"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type config struct {
@@ -44,16 +44,16 @@ func (k *kafkaComponent) ID() string {
 	return k.id
 }
 
-func (k *kafkaComponent) InitFlags() {
-	flag.StringVar(&k.AddrsStr, k.id+"-addrs", "localhost:9092", "kafka addresses. default: localhost:9092")
-	flag.IntVar(&k.maxRetries, k.id+"-max-retries", 3, "kafka max retries. default: 3")
-	flag.DurationVar(&k.maxWaitTime, k.id+"-max-wait-time", 10*time.Second, "kafka max wait time. default: 10s")
+func (k *kafkaComponent) InitFlags(fs *flag.FlagSet) {
+	fs.StringVar(&k.AddrsStr, k.id+"-addrs", "localhost:9092", "kafka addresses. default: localhost:9092")
+	fs.IntVar(&k.maxRetries, k.id+"-max-retries", 3, "kafka max retries. default: 3")
+	fs.DurationVar(&k.maxWaitTime, k.id+"-max-wait-time", 10*time.Second, "kafka max wait time. default: 10s")
 
-	flag.StringVar(&k.SASLUser, k.id+"-sasl-user", "", "kafka sasl user")
-	flag.StringVar(&k.SASLPass, k.id+"-sasl-pass", "", "kafka sasl password")
+	fs.StringVar(&k.SASLUser, k.id+"-sasl-user", "", "kafka sasl user")
+	fs.StringVar(&k.SASLPass, k.id+"-sasl-pass", "", "kafka sasl password")
 }
 
-func (k *kafkaComponent) Activate(ctx sctx.ServiceContext) error {
+func (k *kafkaComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
 	config := sarama.NewConfig()
 	config.Producer.Return.Successes = true
 	config.Producer.Return.Errors = true
@@ -85,7 +85,7 @@ func (k *kafkaComponent) Activate(ctx sctx.ServiceContext) error {
 	return nil
 }
 
-func (k *kafkaComponent) Stop() error {
+func (k *kafkaComponent) Stop(_ context.Context) error {
 	if k.producer != nil {
 		slog.Info("Stopping Kafka producer")
 		if err := (*k.producer).Close(); err != nil {

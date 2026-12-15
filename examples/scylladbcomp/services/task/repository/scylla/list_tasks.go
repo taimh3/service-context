@@ -3,10 +3,10 @@ package scylla
 import (
 	"context"
 
-	"github.com/taimaifika/service-context/examples/scylladbcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/entity"
 
 	"github.com/pkg/errors"
-	"github.com/taimaifika/service-context/core"
+	"github.com/taimaifika/service-context/v2/core"
 	"go.opentelemetry.io/otel"
 )
 

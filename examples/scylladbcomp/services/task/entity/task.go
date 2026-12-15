@@ -4,8 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/scylladbcomp/common"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/common"
 )
 
 type TaskType string

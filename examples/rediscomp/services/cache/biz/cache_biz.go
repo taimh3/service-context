@@ -7,7 +7,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/taimaifika/service-context/examples/rediscomp/services/cache/entity"
+	"github.com/taimaifika/service-context/v2/examples/rediscomp/services/cache/entity"
 )
 
 type CacheRepo interface {

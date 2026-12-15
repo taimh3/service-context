@@ -1,9 +1,11 @@
 package ginc
 
 import (
+	"context"
+	"flag"
 	"testing"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 func TestGinComponentLifecycle(t *testing.T) {
@@ -12,11 +14,11 @@ func TestGinComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected ID 'gin', got '%s'", g.ID())
 	}
 
-	g.InitFlags()
+	g.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
 	sv := sctx.NewServiceContext(sctx.WithName("test-service"))
 
-	if err := g.Activate(sv); err != nil {
+	if err := g.Activate(context.Background(), sv); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 
@@ -28,7 +30,7 @@ func TestGinComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected default port 3000, got %d", g.GetPort())
 	}
 
-	if err := g.Stop(); err != nil {
+	if err := g.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop error: %v", err)
 	}
 }
@@ -38,7 +40,7 @@ func TestGinComponentReleaseMode(t *testing.T) {
 	g.Config.ginMode = "release"
 	sv := sctx.NewServiceContext(sctx.WithName("test-service"))
 
-	if err := g.Activate(sv); err != nil {
+	if err := g.Activate(context.Background(), sv); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 }

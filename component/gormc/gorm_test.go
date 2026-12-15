@@ -1,6 +1,8 @@
 package gormc
 
 import (
+	"context"
+	"flag"
 	"testing"
 )
 
@@ -38,14 +40,14 @@ func TestGormComponentLifecycleWithSQLite(t *testing.T) {
 		t.Fatalf("expected ID 'db', got '%s'", dbComp.ID())
 	}
 
-	dbComp.InitFlags()
+	dbComp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
 	dbComp.GormOpt.dbType = "sqlite"
 	dbComp.GormOpt.dsn = "file::memory:?cache=shared"
 	dbComp.GormOpt.logLevel = "debug"
 	dbComp.GormOpt.isPluginOpenTelemetry = false
 
-	if err := dbComp.Activate(nil); err != nil {
+	if err := dbComp.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 
@@ -74,7 +76,7 @@ func TestGormComponentLifecycleWithSQLite(t *testing.T) {
 		t.Fatalf("expected name 'test-item', got '%s'", found.Name)
 	}
 
-	if err := dbComp.Stop(); err != nil {
+	if err := dbComp.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop error: %v", err)
 	}
 }
@@ -82,7 +84,7 @@ func TestGormComponentLifecycleWithSQLite(t *testing.T) {
 func TestGormComponentUnsupportedDB(t *testing.T) {
 	dbComp := NewGormDB("db", "")
 	dbComp.GormOpt.dbType = "unsupported-driver"
-	if err := dbComp.Activate(nil); err == nil {
+	if err := dbComp.Activate(context.Background(), nil); err == nil {
 		t.Fatal("expected error for unsupported db type")
 	}
 }

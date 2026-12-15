@@ -1,8 +1,7 @@
-module github.com/taimaifika/service-context
+module github.com/taimaifika/service-context/v2
 
 go 1.27.4
 
-retract [v1.7.2, v1.7.4] // Please use v1.7.5 or later
 
 replace github.com/gocql/gocql => github.com/scylladb/gocql v1.15.2
 

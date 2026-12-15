@@ -71,10 +71,10 @@ func TestConfigureValidation(t *testing.T) {
 func TestStopWhenDisabledDoesNotPanic(t *testing.T) {
 	oc := NewOtel("otel")
 	oc.isEnabled = false
-	if err := oc.Activate(nil); err != nil {
+	if err := oc.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate() error: %v", err)
 	}
-	if err := oc.Stop(); err != nil {
+	if err := oc.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop() error: %v", err)
 	}
 }

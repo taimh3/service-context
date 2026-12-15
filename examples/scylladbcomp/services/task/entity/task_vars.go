@@ -3,8 +3,8 @@ package entity
 import (
 	"strings"
 
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/scylladbcomp/common"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/scylladbcomp/common"
 )
 
 // TaskCreateRequest is a struct that represents the request to create a new task

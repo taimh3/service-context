@@ -12,16 +12,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
-	"github.com/taimaifika/service-context/component/ginc"
-	"github.com/taimaifika/service-context/component/ginc/middleware"
-	"github.com/taimaifika/service-context/component/mongodbc"
-	"github.com/taimaifika/service-context/component/otelc"
-	"github.com/taimaifika/service-context/component/slogc"
+	"github.com/taimaifika/service-context/v2/component/ginc"
+	"github.com/taimaifika/service-context/v2/component/ginc/middleware"
+	"github.com/taimaifika/service-context/v2/component/mongodbc"
+	"github.com/taimaifika/service-context/v2/component/otelc"
+	"github.com/taimaifika/service-context/v2/component/slogc"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 const serviceContextName = "service-context-mongodb"
@@ -55,7 +55,7 @@ var rootCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		serviceCtx := newServiceCtx()
 
-		if err := serviceCtx.Load(); err != nil {
+		if err := serviceCtx.Load(context.Background()); err != nil {
 			slog.Error("load service context error", "error", err)
 			panic(err)
 		}
@@ -192,7 +192,7 @@ var rootCmd = &cobra.Command{
 		if err := srv.Shutdown(ctx); err != nil {
 			slog.Error("server shutdown error", "error", err)
 		}
-		_ = serviceCtx.Stop()
+		_ = serviceCtx.Stop(context.Background())
 		slog.Info("server exited")
 	},
 }

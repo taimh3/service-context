@@ -1,12 +1,17 @@
 package sctx
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 
 	"github.com/joho/godotenv"
+
+	"github.com/taimaifika/service-context/v2/flagenv"
 )
 
 const (
@@ -15,143 +20,203 @@ const (
 	PrdEnv = "prd"
 )
 
-// Component is an interface that must be implemented by any component that is to be used in the service context.
-// The ID method should return a unique string that identifies the component.
-// The InitFlags method is called before the flags are parsed.
-// The Activate method is called when the service context is loaded.
-// The Stop method is called when the service context is stopped.
-// Important, workflow: InitFlags -> Activate -> Stop
+// Component is a unit managed by the ServiceContext.
+//
+// Lifecycle: InitFlags (from NewServiceContext) -> Activate (from Load, in
+// registration order) -> Stop (from ServiceContext.Stop, in reverse order).
 type Component interface {
+	// ID returns a unique identifier; it is also used as the flag prefix.
 	ID() string
-	InitFlags()
-	Activate(ServiceContext) error
-	Stop() error
+	// InitFlags registers the component flags on fs. It must not touch
+	// flag.CommandLine.
+	InitFlags(fs *flag.FlagSet)
+	// Activate connects/initialises the component. Components activated
+	// earlier can be looked up through sc.
+	Activate(ctx context.Context, sc ServiceContext) error
+	// Stop releases every resource the component owns. It should honour the
+	// ctx deadline.
+	Stop(ctx context.Context) error
 }
 
 type ServiceContext interface {
-	Load() error
-	MustGet(id string) interface{}
-	Get(id string) (interface{}, bool)
+	// Load loads the env file, parses flags (args then environment) and
+	// activates every component. If a component fails, the components
+	// already activated are stopped in reverse order.
+	Load(ctx context.Context) error
+	// Stop stops activated components in reverse order and joins their errors.
+	Stop(ctx context.Context) error
+	Get(id string) (Component, bool)
+	MustGet(id string) Component
 	EnvName() string
 	GetName() string
-	Stop() error
-	OutEnv()
+	// FlagSet returns the flag set the components registered on.
+	FlagSet() *flag.FlagSet
+	// OutEnv writes a commented .env template for every flag to w.
+	OutEnv(w io.Writer)
 }
 
 type serviceCtx struct {
 	name       string
 	env        string
+	envPrefix  string
+	envFile    string
+	args       []string
+	fs         *flag.FlagSet
 	components []Component
 	store      map[string]Component
-	cmdLine    *AppFlagSet
+	dupIDs     []string
+	activated  []Component
 }
-
-func NewServiceContext(opts ...Option) ServiceContext {
-	sv := &serviceCtx{
-		store: make(map[string]Component),
-	}
-
-	for _, opt := range opts {
-		opt(sv)
-	}
-
-	sv.initFlags()
-
-	sv.cmdLine = newFlagSet(sv.name, flag.CommandLine)
-	sv.parseFlags()
-
-	return sv
-}
-
-func (s *serviceCtx) initFlags() {
-	if flag.Lookup("app-env") == nil {
-		flag.StringVar(&s.env, "app-env", DevEnv, "Env for service. Ex: dev | stg | prd")
-	}
-
-	for _, c := range s.components {
-		c.InitFlags()
-	}
-}
-
-func (s *serviceCtx) Get(id string) (interface{}, bool) {
-	c, ok := s.store[id]
-
-	if !ok {
-		return nil, false
-	}
-
-	return c, true
-}
-
-func (s *serviceCtx) MustGet(id string) interface{} {
-	c, ok := s.Get(id)
-
-	if !ok {
-		panic(fmt.Sprintf("can not get %s\n", id))
-	}
-
-	return c
-}
-
-func (s *serviceCtx) Load() error {
-	slog.Info("Service context is loading...")
-
-	for _, c := range s.components {
-		if err := c.Activate(s); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func (s *serviceCtx) Stop() error {
-	slog.Info("Stopping service context")
-	for i := range s.components {
-		if err := s.components[i].Stop(); err != nil {
-			return err
-		}
-	}
-
-	slog.Info("Service context stopped")
-
-	return nil
-}
-
-func (s *serviceCtx) GetName() string { return s.name }
-func (s *serviceCtx) EnvName() string { return s.env }
-func (s *serviceCtx) OutEnv()         { s.cmdLine.GetSampleEnvs() }
 
 type Option func(*serviceCtx)
 
+// WithName sets the service name (also used as the flag set name).
 func WithName(name string) Option {
 	return func(s *serviceCtx) { s.name = name }
 }
 
+// WithComponent registers a component. Registering two components with the
+// same ID makes Load fail.
 func WithComponent(c Component) Option {
 	return func(s *serviceCtx) {
-		if _, ok := s.store[c.ID()]; !ok {
-			s.components = append(s.components, c)
-			s.store[c.ID()] = c
+		if _, ok := s.store[c.ID()]; ok {
+			s.dupIDs = append(s.dupIDs, c.ID())
+			return
 		}
+		s.components = append(s.components, c)
+		s.store[c.ID()] = c
 	}
 }
 
-func (s *serviceCtx) parseFlags() {
-	envFile := os.Getenv("ENV_FILE")
+// WithFlagSet uses fs instead of a new private flag set.
+func WithFlagSet(fs *flag.FlagSet) Option {
+	return func(s *serviceCtx) { s.fs = fs }
+}
+
+// WithArgs sets the command-line arguments parsed by Load (for example
+// os.Args[1:]). By default no arguments are parsed and flags only come from
+// the environment, so the service context does not conflict with CLI
+// frameworks such as cobra.
+func WithArgs(args []string) Option {
+	return func(s *serviceCtx) { s.args = args }
+}
+
+// WithEnvPrefix sets a prefix for environment variable names
+// (e.g. "APP_" maps flag "redis-url" to APP_REDIS_URL).
+func WithEnvPrefix(prefix string) Option {
+	return func(s *serviceCtx) { s.envPrefix = prefix }
+}
+
+// WithEnvFile sets the dotenv file loaded by Load. Default: $ENV_FILE or
+// ".env" (a missing default ".env" is ignored).
+func WithEnvFile(path string) Option {
+	return func(s *serviceCtx) { s.envFile = path }
+}
+
+// NewServiceContext creates the service context and registers the flags of
+// every component. Flags are parsed by Load.
+func NewServiceContext(opts ...Option) ServiceContext {
+	sv := &serviceCtx{store: make(map[string]Component)}
+	for _, opt := range opts {
+		opt(sv)
+	}
+
+	if sv.fs == nil {
+		sv.fs = flag.NewFlagSet(sv.name, flag.ContinueOnError)
+	}
+	sv.fs.Usage = usageFunc(sv.name, sv.fs, sv.envPrefix)
+
+	if sv.fs.Lookup("app-env") == nil {
+		sv.fs.StringVar(&sv.env, "app-env", DevEnv, "Env for service. Ex: dev | stg | prd")
+	}
+	for _, c := range sv.components {
+		c.InitFlags(sv.fs)
+	}
+
+	return sv
+}
+
+func (s *serviceCtx) Get(id string) (Component, bool) {
+	c, ok := s.store[id]
+	return c, ok
+}
+
+func (s *serviceCtx) MustGet(id string) Component {
+	c, ok := s.Get(id)
+	if !ok {
+		panic(fmt.Sprintf("sctx: component %q not found", id))
+	}
+	return c
+}
+
+func (s *serviceCtx) Load(ctx context.Context) error {
+	if len(s.dupIDs) > 0 {
+		return fmt.Errorf("sctx: duplicate component ids: %v", s.dupIDs)
+	}
+	if err := s.loadEnvFile(); err != nil {
+		return err
+	}
+	if err := s.fs.Parse(s.args); err != nil {
+		return fmt.Errorf("sctx: parse flags: %w", err)
+	}
+	if err := flagenv.ParseSet(s.envPrefix, s.fs); err != nil {
+		return fmt.Errorf("sctx: %w", err)
+	}
+	if v := s.fs.Lookup("app-env"); v != nil {
+		s.env = v.Value.String()
+	}
+
+	slog.Info("Service context is loading...", slog.String("service", s.name), slog.String("env", s.env))
+
+	for _, c := range s.components {
+		if err := c.Activate(ctx, s); err != nil {
+			err = fmt.Errorf("sctx: activate %q: %w", c.ID(), err)
+			return errors.Join(err, s.Stop(ctx))
+		}
+		s.activated = append(s.activated, c)
+	}
+	return nil
+}
+
+func (s *serviceCtx) Stop(ctx context.Context) error {
+	slog.Info("Stopping service context")
+
+	var errs []error
+	for i := len(s.activated) - 1; i >= 0; i-- {
+		c := s.activated[i]
+		if err := c.Stop(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("sctx: stop %q: %w", c.ID(), err))
+		}
+	}
+	s.activated = nil
+
+	slog.Info("Service context stopped")
+	return errors.Join(errs...)
+}
+
+func (s *serviceCtx) GetName() string        { return s.name }
+func (s *serviceCtx) EnvName() string        { return s.env }
+func (s *serviceCtx) FlagSet() *flag.FlagSet { return s.fs }
+func (s *serviceCtx) OutEnv(w io.Writer)     { writeSampleEnvs(w, s.fs, s.envPrefix) }
+
+func (s *serviceCtx) loadEnvFile() error {
+	envFile, explicit := s.envFile, s.envFile != ""
+	if !explicit {
+		envFile = os.Getenv("ENV_FILE")
+		explicit = envFile != ""
+	}
 	if envFile == "" {
 		envFile = ".env"
 	}
 
-	_, err := os.Stat(envFile)
-	if err == nil {
-		err := godotenv.Load(envFile)
-		if err != nil {
-			slog.Error("Loading env(%s): %s", envFile, err.Error())
+	if _, err := os.Stat(envFile); err != nil {
+		if explicit {
+			return fmt.Errorf("sctx: env file %s: %w", envFile, err)
 		}
-	} else if envFile != ".env" {
-		slog.Error("Loading env(%s): %s", envFile, err.Error())
+		return nil
 	}
-
-	s.cmdLine.Parse([]string{})
+	if err := godotenv.Load(envFile); err != nil {
+		return fmt.Errorf("sctx: load env file %s: %w", envFile, err)
+	}
+	return nil
 }

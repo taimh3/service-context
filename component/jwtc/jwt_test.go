@@ -2,6 +2,7 @@ package jwtc
 
 import (
 	"context"
+	"flag"
 	"testing"
 	"time"
 
@@ -14,12 +15,12 @@ func TestJWTComponentLifecycleAndValidation(t *testing.T) {
 		if j.ID() != "jwt" {
 			t.Fatalf("expected ID 'jwt', got %s", j.ID())
 		}
-		j.InitFlags()
+		j.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
-		if err := j.Activate(nil); err != nil {
+		if err := j.Activate(context.Background(), nil); err != nil {
 			t.Fatalf("unexpected Activate error: %v", err)
 		}
-		if err := j.Stop(); err != nil {
+		if err := j.Stop(context.Background()); err != nil {
 			t.Fatalf("unexpected Stop error: %v", err)
 		}
 	})
@@ -28,7 +29,7 @@ func TestJWTComponentLifecycleAndValidation(t *testing.T) {
 		j := NewJWT("jwt")
 		j.secret = "too-short"
 		j.expireTokenInSeconds = 3600
-		if err := j.Activate(nil); err == nil {
+		if err := j.Activate(context.Background(), nil); err == nil {
 			t.Fatal("expected error for short secret")
 		}
 	})
@@ -37,7 +38,7 @@ func TestJWTComponentLifecycleAndValidation(t *testing.T) {
 		j := NewJWT("jwt")
 		j.secret = "this-is-a-valid-32-byte-secret!!"
 		j.expireTokenInSeconds = 30
-		if err := j.Activate(nil); err == nil {
+		if err := j.Activate(context.Background(), nil); err == nil {
 			t.Fatal("expected error for short expiry")
 		}
 	})

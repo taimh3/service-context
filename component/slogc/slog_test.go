@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"log/slog"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ func TestSlogComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected ID 'slog', got '%s'", comp.ID())
 	}
 
-	comp.InitFlags()
+	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
 	comp.SetLogLevel("debug")
 	if comp.opts.Level != slog.LevelDebug {
@@ -49,11 +50,11 @@ func TestSlogComponentLifecycle(t *testing.T) {
 		t.Fatal("expected non-nil handler after SetLogFormat(text)")
 	}
 
-	if err := comp.Activate(nil); err != nil {
+	if err := comp.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 
-	if err := comp.Stop(); err != nil {
+	if err := comp.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop error: %v", err)
 	}
 }
@@ -79,13 +80,13 @@ func TestParseLogLevel(t *testing.T) {
 func TestActivateRejectsInvalidConfig(t *testing.T) {
 	comp := NewSlogComponent()
 	comp.logLevel, comp.logFormat = "warm", "json"
-	if err := comp.Activate(nil); err == nil {
+	if err := comp.Activate(context.Background(), nil); err == nil {
 		t.Fatal("expected error for invalid level")
 	}
 
 	comp = NewSlogComponent()
 	comp.logLevel, comp.logFormat = "info", "xml"
-	if err := comp.Activate(nil); err == nil {
+	if err := comp.Activate(context.Background(), nil); err == nil {
 		t.Fatal("expected error for invalid format")
 	}
 }
@@ -97,7 +98,7 @@ func TestTraceHandlerAddsTraceAndRespectsLevel(t *testing.T) {
 	comp.logLevel, comp.logFormat = "info", "json"
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	if err := comp.Activate(nil); err != nil {
+	if err := comp.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
 
@@ -132,7 +133,7 @@ func TestActivateAddSource(t *testing.T) {
 		comp := NewSlogComponent()
 		comp.out = &buf
 		comp.logLevel, comp.logFormat, comp.addSource = "info", "json", addSource
-		if err := comp.Activate(nil); err != nil {
+		if err := comp.Activate(context.Background(), nil); err != nil {
 			t.Fatalf("Activate error: %v", err)
 		}
 		slog.Info("hello")

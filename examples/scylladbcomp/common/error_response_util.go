@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/taimaifika/service-context/core"
+	"github.com/taimaifika/service-context/v2/core"
 )
 
 func WriteErrorResponse(c *gin.Context, err error) {

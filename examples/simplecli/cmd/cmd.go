@@ -6,8 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/component/ginc"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/ginc"
 )
 
 func newServiceCtx() sctx.ServiceContext {
@@ -26,7 +26,7 @@ var outEnvCmd = &cobra.Command{
 	Use:   "outenv",
 	Short: "Output all environment variables to std",
 	Run: func(cmd *cobra.Command, args []string) {
-		newServiceCtx().OutEnv()
+		newServiceCtx().OutEnv(os.Stdout)
 	},
 }
 

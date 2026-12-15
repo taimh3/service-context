@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -42,13 +42,13 @@ func (h *HTTPComponent) ID() string {
 	return h.id
 }
 
-func (h *HTTPComponent) InitFlags() {
-	flag.DurationVar(&h.timeout, h.id+"-timeout", time.Second*5, "req http timeout")
-	flag.IntVar(&h.maxIdleConn, h.id+"-max-idle-conn", 100, "max idle connections for http client")
-	flag.DurationVar(&h.idleConnTimeout, h.id+"-idle-conn-timeout", 90*time.Second, "idle connection timeout for http client")
+func (h *HTTPComponent) InitFlags(fs *flag.FlagSet) {
+	fs.DurationVar(&h.timeout, h.id+"-timeout", time.Second*5, "req http timeout")
+	fs.IntVar(&h.maxIdleConn, h.id+"-max-idle-conn", 100, "max idle connections for http client")
+	fs.DurationVar(&h.idleConnTimeout, h.id+"-idle-conn-timeout", 90*time.Second, "idle connection timeout for http client")
 }
 
-func (h *HTTPComponent) Activate(_ sctx.ServiceContext) error {
+func (h *HTTPComponent) Activate(_ context.Context, _ sctx.ServiceContext) error {
 	h.client = &http.Client{
 		Timeout: h.timeout,
 		Transport: otelhttp.NewTransport(
@@ -63,7 +63,7 @@ func (h *HTTPComponent) Activate(_ sctx.ServiceContext) error {
 	return nil
 }
 
-func (h *HTTPComponent) Stop() error {
+func (h *HTTPComponent) Stop(_ context.Context) error {
 	return nil
 }
 

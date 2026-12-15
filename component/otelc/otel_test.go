@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 	"go.opentelemetry.io/otel"
 )
 
@@ -36,7 +36,7 @@ func TestOtelComponentResource(t *testing.T) {
 		t.Logf("Resource Attribute: %s = %s", attr.Key, attr.Value.AsString())
 	}
 
-	err := oc.Activate(sv)
+	err := oc.Activate(context.Background(), sv)
 	if err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
@@ -48,5 +48,5 @@ func TestOtelComponentResource(t *testing.T) {
 
 	t.Logf("Tracer provider initialized successfully, trace ID: %s", span.SpanContext().TraceID())
 	_ = ctx
-	_ = oc.Stop()
+	_ = oc.Stop(context.Background())
 }

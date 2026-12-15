@@ -3,9 +3,9 @@ package api
 import (
 	"context"
 
-	sctx "github.com/taimaifika/service-context"
-	"github.com/taimaifika/service-context/core"
-	"github.com/taimaifika/service-context/examples/gormcomp/services/task/entity"
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/core"
+	"github.com/taimaifika/service-context/v2/examples/gormcomp/services/task/entity"
 )
 
 type Biz interface {

@@ -9,10 +9,10 @@ import (
 
 	"github.com/IBM/sarama"
 	"github.com/spf13/cobra"
-	"github.com/taimaifika/service-context/component/kafkac"
-	"github.com/taimaifika/service-context/component/slogc"
+	"github.com/taimaifika/service-context/v2/component/kafkac"
+	"github.com/taimaifika/service-context/v2/component/slogc"
 
-	sctx "github.com/taimaifika/service-context"
+	sctx "github.com/taimaifika/service-context/v2"
 )
 
 func newServiceCtx() sctx.ServiceContext {
@@ -34,7 +34,7 @@ var rootCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		serviceCtx := newServiceCtx()
 
-		if err := serviceCtx.Load(); err != nil {
+		if err := serviceCtx.Load(context.Background()); err != nil {
 			slog.Error("load service context error", "error", err)
 			panic(err)
 		}

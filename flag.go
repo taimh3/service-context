@@ -3,11 +3,10 @@ package sctx
 import (
 	"flag"
 	"fmt"
-	"os"
+	"io"
 	"reflect"
-	"strings"
 
-	"github.com/taimaifika/service-context/flagenv"
+	"github.com/taimaifika/service-context/v2/flagenv"
 )
 
 func isZeroValue(f *flag.Flag, value string) bool {
@@ -23,93 +22,53 @@ func isZeroValue(f *flag.Flag, value string) bool {
 	}
 
 	switch value {
-	case "false":
-		return true
-	case "":
-		return true
-	case "0":
+	case "false", "", "0":
 		return true
 	}
 	return false
 }
 
-func getEnvName(name string) string {
-	name = strings.Replace(name, ".", "_", -1)
-	name = strings.Replace(name, "-", "_", -1)
-
-	if flagenv.Prefix != "" {
-		name = flagenv.Prefix + name
+func formatDefault(f *flag.Flag) string {
+	if fmt.Sprintf("%T", f.Value) == "*flag.stringValue" {
+		return fmt.Sprintf("%q", f.DefValue)
 	}
-
-	return strings.ToUpper(name)
+	return f.DefValue
 }
 
-type AppFlagSet struct {
-	*flag.FlagSet
-}
-
-func newFlagSet(name string, fs *flag.FlagSet) *AppFlagSet {
-	fSet := &AppFlagSet{fs}
-	fSet.Usage = flagCustomUsage(name, fSet)
-	return fSet
-}
-
-func (f *AppFlagSet) GetSampleEnvs() {
-	f.VisitAll(func(f *flag.Flag) {
-		if f.Name == "outenv" {
-			return
-		}
-
-		s := fmt.Sprintf("## %s (-%s)\n", f.Usage, f.Name)
-		s += fmt.Sprintf("#%s=", getEnvName(f.Name))
-
+// writeSampleEnvs writes a commented .env template for every flag in fs.
+func writeSampleEnvs(w io.Writer, fs *flag.FlagSet, envPrefix string) {
+	fs.VisitAll(func(f *flag.Flag) {
+		s := fmt.Sprintf("## %s (-%s)\n#%s=", f.Usage, f.Name, flagenv.EnvName(envPrefix, f.Name))
 		if !isZeroValue(f, f.DefValue) {
-			t := fmt.Sprintf("%T", f.Value)
-			if t == "*flag.stringValue" {
-				// put quotes on the value
-				s += fmt.Sprintf("%q", f.DefValue)
-			} else {
-				s += fmt.Sprintf("%v", f.DefValue)
-			}
+			s += formatDefault(f)
 		}
-		fmt.Print(s, "\n\n")
+		_, _ = fmt.Fprint(w, s, "\n\n")
 	})
 }
 
-func (f *AppFlagSet) Parse(args []string) {
-	flagenv.Parse()
-	_ = f.FlagSet.Parse(args)
-}
-
-func flagCustomUsage(name string, fSet *AppFlagSet) func() {
+// usageFunc prints flags together with their environment variable names.
+func usageFunc(name string, fs *flag.FlagSet, envPrefix string) func() {
 	return func() {
-		_, _ = fmt.Fprintf(os.Stderr, "Usage of %s:\n", name)
+		out := fs.Output()
+		_, _ = fmt.Fprintf(out, "Usage of %s:\n", name)
 
-		fSet.VisitAll(func(f *flag.Flag) {
+		fs.VisitAll(func(f *flag.Flag) {
 			s := fmt.Sprintf("  -%s", f.Name)
-			name, usage := flag.UnquoteUsage(f)
-			if len(name) > 0 {
-				s += " " + name
+			argName, usage := flag.UnquoteUsage(f)
+			if len(argName) > 0 {
+				s += " " + argName
 			}
-
 			if len(s) <= 4 {
 				s += "\t"
 			} else {
 				s += "\n    \t"
 			}
-
 			s += usage
-
 			if !isZeroValue(f, f.DefValue) {
-				t := fmt.Sprintf("%T", f.Value)
-				if t == "*flag.stringValue" {
-					s += fmt.Sprintf(" (default %q)", f.DefValue)
-				} else {
-					s += fmt.Sprintf(" (default %v)", f.DefValue)
-				}
+				s += fmt.Sprintf(" (default %s)", formatDefault(f))
 			}
-			s += fmt.Sprintf(" [$%s]", getEnvName(f.Name))
-			_, _ = fmt.Fprint(os.Stderr, s, "\n")
+			s += fmt.Sprintf(" [$%s]", flagenv.EnvName(envPrefix, f.Name))
+			_, _ = fmt.Fprint(out, s, "\n")
 		})
 	}
 }

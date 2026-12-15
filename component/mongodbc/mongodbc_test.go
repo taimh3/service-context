@@ -1,6 +1,8 @@
 package mongodbc
 
 import (
+	"context"
+	"flag"
 	"testing"
 	"time"
 )
@@ -11,7 +13,7 @@ func TestMongoDbComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected ID 'mongo', got '%s'", comp.ID())
 	}
 
-	comp.InitFlags()
+	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
 	if comp.config.url != "mongodb://localhost:27017" {
 		t.Fatalf("expected default URL 'mongodb://localhost:27017', got '%s'", comp.config.url)
@@ -20,7 +22,7 @@ func TestMongoDbComponentLifecycle(t *testing.T) {
 		t.Fatalf("expected default timeout 10s, got %v", comp.config.timeout)
 	}
 
-	if err := comp.Stop(); err != nil {
+	if err := comp.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop error: %v", err)
 	}
 }

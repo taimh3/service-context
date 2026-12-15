@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/pkg/errors"
-	"github.com/taimaifika/service-context/examples/gormcomp/services/task/entity"
+	"github.com/taimaifika/service-context/v2/examples/gormcomp/services/task/entity"
 )
 
 func (repo *pgRepo) DeleteTask(ctx context.Context, id int) error {
