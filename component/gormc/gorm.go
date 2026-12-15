@@ -38,8 +38,9 @@ type GormOpt struct {
 
 	// Plugin
 	// OpenTelemetry tracing plugin
-	isPluginOpenTelemetry        bool
-	isPluginOpenTelemetryMetrics bool
+	isPluginOpenTelemetry          bool
+	isPluginOpenTelemetryMetrics   bool
+	isPluginOpenTelemetryQueryVars bool
 }
 
 type gormDB struct {
@@ -136,6 +137,13 @@ func (gdb *gormDB) InitFlags() {
 		true,
 		"Enable OpenTelemetry metrics plugin - Default true",
 	)
+
+	flag.BoolVar(
+		&gdb.isPluginOpenTelemetryQueryVars,
+		fmt.Sprintf("%sdb-plugin-open-telemetry-query-vars", prefix),
+		false,
+		"Include SQL query variables (may contain user data) in db.statement span attributes - Default false",
+	)
 }
 
 func (gdb *gormDB) Activate(_ sctx.ServiceContext) error {
@@ -154,7 +162,26 @@ func (gdb *gormDB) Activate(_ sctx.ServiceContext) error {
 		return err
 	}
 
+	// Register the tracing plugin once on the root DB; sessions created by
+	// GetDB share its callbacks.
+	if gdb.isPluginOpenTelemetry {
+		if err := gdb.db.Use(tracing.NewPlugin(gdb.tracingOptions()...)); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+
 	return nil
+}
+
+func (gdb *gormDB) tracingOptions() []tracing.Option {
+	opts := []tracing.Option{}
+	if !gdb.isPluginOpenTelemetryMetrics {
+		opts = append(opts, tracing.WithoutMetrics())
+	}
+	if !gdb.isPluginOpenTelemetryQueryVars {
+		opts = append(opts, tracing.WithoutQueryVariables())
+	}
+	return opts
 }
 
 func (gdb *gormDB) Stop() error {
@@ -173,19 +200,6 @@ func (gdb *gormDB) GetDB() *gorm.DB {
 			db.SetMaxIdleConns(gdb.maxIdleConnections)
 			db.SetConnMaxIdleTime(time.Second * time.Duration(gdb.maxConnectionIdleTime))
 		}
-	}
-
-	// add plugin
-	if gdb.isPluginOpenTelemetry {
-		opts := []tracing.Option{}
-		if !gdb.isPluginOpenTelemetryMetrics {
-			opts = append(opts, tracing.WithoutMetrics())
-		}
-		newSessionDB.Use(
-			tracing.NewPlugin(
-				opts...,
-			),
-		)
 	}
 
 	return newSessionDB

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -46,6 +48,9 @@ const (
 	defaultPrefix           = "otel"
 	defaultEnvironment      = "development"
 	defaultLanguage         = "go"
+	defaultSamplerRatio     = 1.0
+	defaultMetricInterval   = time.Minute
+	defaultShutdownTimeout  = 5 * time.Second
 )
 
 type config struct {
@@ -65,6 +70,10 @@ type config struct {
 	isEnabledTrace  bool
 	isEnabledMetric bool
 	isEnabledLog    bool
+
+	// tuning
+	tracesSamplerRatio   float64
+	metricExportInterval time.Duration
 }
 
 type otelComponent struct {
@@ -74,6 +83,7 @@ type otelComponent struct {
 
 	ctx context.Context
 
+	res      *resource.Resource
 	shutdown func(context.Context) error
 }
 
@@ -117,7 +127,10 @@ func WithPrefix(prefix string) Option {
 
 func NewOtel(id string, opts ...Option) *otelComponent {
 	oc := &otelComponent{
-		config: new(config),
+		config: &config{
+			tracesSamplerRatio:   defaultSamplerRatio,
+			metricExportInterval: defaultMetricInterval,
+		},
 		id:     id,
 		ctx:    context.Background(),
 		prefix: defaultPrefix,
@@ -146,7 +159,7 @@ func (oc *otelComponent) InitFlags() {
 
 	// otel exporter
 	// OTEL_EXPORTER_OTLP_PROTOCOL
-	flag.StringVar(&oc.exporterOtlpProtocol, oc.prefix+"-exporter-otlp-protocol", defaultOtelProtocol, "Otel protocol, e.g. http or grpc")
+	flag.StringVar(&oc.exporterOtlpProtocol, oc.prefix+"-exporter-otlp-protocol", defaultOtelProtocol, "Otel protocol: grpc | http | http/protobuf (http/protobuf = http)")
 	// OTEL_EXPORTER_OTLP_ENDPOINT
 	flag.StringVar(&oc.exporterOtlpEndpoint, oc.prefix+"-exporter-otlp-endpoint", "", "Otel otlp endpoint, e.g. http://localhost:4317")
 
@@ -154,6 +167,10 @@ func (oc *otelComponent) InitFlags() {
 	flag.BoolVar(&oc.isEnabledTrace, oc.prefix+"-is-enabled-trace", true, "Enable otel trace")
 	flag.BoolVar(&oc.isEnabledMetric, oc.prefix+"-is-enabled-metric", true, "Enable otel metric")
 	flag.BoolVar(&oc.isEnabledLog, oc.prefix+"-is-enabled-log", true, "Enable otel log")
+
+	// tuning
+	flag.Float64Var(&oc.tracesSamplerRatio, oc.prefix+"-traces-sampler-ratio", defaultSamplerRatio, "Fraction of new traces to sample, 0..1 (parent-based). Default 1")
+	flag.DurationVar(&oc.metricExportInterval, oc.prefix+"-metric-export-interval", defaultMetricInterval, "Metric export interval, e.g. 60s. Default 1m")
 }
 
 func (oc *otelComponent) Activate(sv sctx.ServiceContext) error {
@@ -182,9 +199,16 @@ func (oc *otelComponent) Activate(sv sctx.ServiceContext) error {
 	return nil
 }
 
+// Stop flushes and shuts down the providers. It is a no-op when otel is disabled.
 func (oc *otelComponent) Stop() error {
-	oc.shutdown(oc.ctx)
-	return nil
+	if oc.shutdown == nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(oc.ctx, defaultShutdownTimeout)
+	defer cancel()
+
+	return oc.shutdown(ctx)
 }
 
 // Configure configures the service.
@@ -199,6 +223,20 @@ func (oc *otelComponent) Configure() error {
 		oc.serviceVersion = defaultVersion
 	}
 
+	protocol, err := normalizeProtocol(oc.exporterOtlpProtocol)
+	if err != nil {
+		return err
+	}
+	oc.exporterOtlpProtocol = protocol
+
+	if oc.tracesSamplerRatio < 0 || oc.tracesSamplerRatio > 1 {
+		return fmt.Errorf("otel traces sampler ratio must be within [0, 1], got %v", oc.tracesSamplerRatio)
+	}
+
+	if oc.metricExportInterval <= 0 {
+		oc.metricExportInterval = defaultMetricInterval
+	}
+
 	// Check if the exporterOtlpEndpoint is empty
 	if oc.exporterOtlpEndpoint == "" {
 		if oc.exporterOtlpProtocol == OtelProtocolGRPC {
@@ -211,6 +249,19 @@ func (oc *otelComponent) Configure() error {
 	}
 
 	return nil
+}
+
+// normalizeProtocol maps the OTLP protocol, including the standard
+// OTEL_EXPORTER_OTLP_PROTOCOL values, to OtelProtocolHTTP or OtelProtocolGRPC.
+func normalizeProtocol(p string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "", OtelProtocolGRPC:
+		return OtelProtocolGRPC, nil
+	case OtelProtocolHTTP, "http/protobuf":
+		return OtelProtocolHTTP, nil
+	default:
+		return "", fmt.Errorf("unsupported otel exporter protocol %q (want grpc | http | http/protobuf)", p)
+	}
 }
 
 // setupOTelSdk bootstraps the OpenTelemetry pipeline.
@@ -234,6 +285,8 @@ func (oc *otelComponent) setupOTelSdk() (shutdown func(context.Context) error, e
 	handleErr := func(inErr error) {
 		err = errors.Join(inErr, shutdown(oc.ctx))
 	}
+
+	oc.res = oc.newResource()
 
 	// Set up propagator.
 	prop := newPropagator()
@@ -272,8 +325,12 @@ func (oc *otelComponent) setupOTelSdk() (shutdown func(context.Context) error, e
 		global.SetLoggerProvider(loggerProvider)
 
 		if oc.isOtlpProtocolEnabled() {
-			slog.Info("Using OTLP log exporter")
-			slog.SetDefault(slog.New(otelslog.NewHandler(oc.serviceName, otelslog.WithLoggerProvider(loggerProvider))))
+			// Keep the current default handler (e.g. slogc stdout) and also
+			// export to OTLP, gated by the same level.
+			base := baseHandler(slog.Default().Handler())
+			otlp := otelslog.NewHandler(oc.serviceName, otelslog.WithLoggerProvider(loggerProvider))
+			slog.SetDefault(slog.New(newFanoutHandler(base, &levelGateHandler{Handler: otlp, gate: base})))
+			slog.Info("Using OTLP log exporter (stdout logging kept)")
 		}
 	}
 	return
@@ -309,15 +366,10 @@ func (oc *otelComponent) newTraceProvider() (*trace.TracerProvider, error) {
 		traceExporter = stdoutTraceExporter
 	}
 
-	// Resource attributes
-	res := oc.newResource()
-
 	traceProvider := trace.NewTracerProvider(
-		trace.WithBatcher(traceExporter,
-			// Default is 5s. Set to 1s for demonstrative purposes.
-			trace.WithBatchTimeout(time.Second)),
-		trace.WithSampler(trace.AlwaysSample()),
-		trace.WithResource(res),
+		trace.WithBatcher(traceExporter),
+		trace.WithSampler(trace.ParentBased(trace.TraceIDRatioBased(oc.tracesSamplerRatio))),
+		trace.WithResource(oc.res),
 	)
 	return traceProvider, nil
 }
@@ -405,13 +457,10 @@ func (oc *otelComponent) newMeterProvider() (*metric.MeterProvider, error) {
 		metricExporter = stdoutMetricExporter
 	}
 
-	res := oc.newResource()
-
 	meterProvider := metric.NewMeterProvider(
 		metric.WithReader(metric.NewPeriodicReader(metricExporter,
-			// Default is 1m. Set to 3s for demonstrative purposes.
-			metric.WithInterval(3*time.Second))),
-		metric.WithResource(res),
+			metric.WithInterval(oc.metricExportInterval))),
+		metric.WithResource(oc.res),
 	)
 	return meterProvider, nil
 }
@@ -454,11 +503,9 @@ func (oc *otelComponent) newLoggerProvider() (*log.LoggerProvider, error) {
 		logExporter = stdoutLogExporter
 	}
 
-	res := oc.newResource()
-
 	loggerProvider := log.NewLoggerProvider(
 		log.WithProcessor(log.NewBatchProcessor(logExporter)),
-		log.WithResource(res),
+		log.WithResource(oc.res),
 	)
 
 	return loggerProvider, nil
@@ -486,4 +533,14 @@ func (oc *otelComponent) newOtlpLogExporter() (log.Exporter, error) {
 // IsOtlpProtocolEnabled returns true if the otlp protocol is enabled.
 func (oc *otelComponent) isOtlpProtocolEnabled() bool {
 	return oc.exporterOtlpEndpoint != OtelPrintToConsole
+}
+
+// baseHandler returns h unless it is slog's built-in default handler. That
+// handler writes through the log package, which slog.SetDefault redirects back
+// into slog, so wrapping it would loop; use a stdout text handler instead.
+func baseHandler(h slog.Handler) slog.Handler {
+	if fmt.Sprintf("%T", h) == "*slog.defaultHandler" {
+		return slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	}
+	return h
 }
