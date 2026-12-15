@@ -4,118 +4,184 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type dummyResponse struct {
 	Message string `json:"message"`
 }
 
-func TestHTTPComponentLifecycle(t *testing.T) {
-	comp := NewHTTPComponent("http")
-	if comp.ID() != "http" {
-		t.Fatalf("expected ID 'http', got %s", comp.ID())
-	}
-
-	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
-
-	if err := comp.Activate(context.Background(), nil); err != nil {
+func newComponent(t *testing.T, opts ...Option) *Component {
+	t.Helper()
+	c := New("http", opts...)
+	c.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
+	if err := c.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
 	}
+	t.Cleanup(func() { _ = c.Stop(context.Background()) })
+	return c
+}
 
-	if comp.GetHttpClient() == nil {
-		t.Fatal("expected non-nil http client")
-	}
-
-	if err := comp.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop error: %v", err)
+func TestLifecycle(t *testing.T) {
+	c := newComponent(t)
+	if c.ID() != "http" || c.Client() == nil {
+		t.Fatal("expected ID 'http' and a client")
 	}
 }
 
-func TestHTTPComponentMakeRequest(t *testing.T) {
+func TestInvalidProxy(t *testing.T) {
+	if err := New("http", WithProxy("::bad")).Activate(context.Background(), nil); err == nil {
+		t.Fatal("expected invalid proxy error")
+	}
+}
+
+func TestDo(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Custom-Header") != "TestValue" {
 			http.Error(w, "missing custom header", http.StatusBadRequest)
 			return
 		}
-
+		msg := "hello world"
 		if r.Method == http.MethodPost {
 			var body map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(dummyResponse{Message: "received: " + body["name"]})
-			return
+			msg = "received: " + body["name"]
 		}
-
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(dummyResponse{Message: "hello world"})
+		_ = json.NewEncoder(w).Encode(dummyResponse{Message: msg})
 	}))
 	defer server.Close()
 
-	comp := NewHTTPComponent("http2")
-	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
-	_ = comp.Activate(context.Background(), nil)
+	c := newComponent(t)
+	header := http.Header{"X-Custom-Header": {"TestValue"}}
 
-	t.Run("GET Request without output unmarshal", func(t *testing.T) {
-		header := make(http.Header)
-		header.Set("X-Custom-Header", "TestValue")
-
-		resp, err := comp.MakeRequest(context.Background(), http.MethodGet, server.URL, &ReqOption{
-			Header:       header,
-			TraceReqBody: true,
-		}, nil)
-
-		if err != nil {
-			t.Fatalf("MakeRequest error: %v", err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	t.Run("GET", func(t *testing.T) {
+		resp, err := c.Do(context.Background(), Request{URL: server.URL, Header: header, TraceBody: true}, nil)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("Do = %v, %v", resp, err)
 		}
 	})
 
-	t.Run("POST Request with JSON body and output unmarshal", func(t *testing.T) {
-		header := make(http.Header)
-		header.Set("X-Custom-Header", "TestValue")
-		header.Set("Content-Type", "application/json")
-
-		bodyBytes, _ := json.Marshal(map[string]string{"name": "tester"})
-		var result dummyResponse
-
-		resp, err := comp.MakeRequest(context.Background(), http.MethodPost, server.URL, &ReqOption{
-			Body:         bytes.NewReader(bodyBytes),
-			Header:       header,
-			Timeout:      2 * time.Second,
-			TraceReqBody: true,
-		}, &result)
-
-		if err != nil {
-			t.Fatalf("MakeRequest error: %v", err)
+	t.Run("POST JSON with decode", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]string{"name": "tester"})
+		var out dummyResponse
+		resp, err := c.Do(context.Background(), Request{
+			Method: http.MethodPost, URL: server.URL, Header: header,
+			Body: bytes.NewReader(body), Timeout: 2 * time.Second, TraceBody: true,
+		}, &out)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("Do = %v, %v", resp, err)
 		}
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("expected status 200, got %d", resp.StatusCode)
-		}
-		if result.Message != "received: tester" {
-			t.Fatalf("expected message 'received: tester', got '%s'", result.Message)
+		if out.Message != "received: tester" {
+			t.Fatalf("unexpected message %q", out.Message)
 		}
 	})
 
-	t.Run("Request with nil option", func(t *testing.T) {
-		_, _ = comp.MakeRequest(context.Background(), http.MethodGet, server.URL, nil, nil)
+	t.Run("non-2xx is not an error", func(t *testing.T) {
+		resp, err := c.Do(context.Background(), Request{URL: server.URL}, nil)
+		if err != nil || resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("Do = %v, %v", resp, err)
+		}
 	})
 
-	t.Run("Request with invalid URL", func(t *testing.T) {
-		_, err := comp.MakeRequest(context.Background(), http.MethodGet, "::invalid-url", nil, nil)
-		if err == nil {
+	t.Run("invalid URL", func(t *testing.T) {
+		if _, err := c.Do(context.Background(), Request{URL: "::invalid-url"}, nil); err == nil {
 			t.Fatal("expected error for invalid URL")
 		}
 	})
+}
+
+func TestMaxResponseBytes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 100)))
+	}))
+	defer server.Close()
+
+	c := newComponent(t, WithMaxResponseBytes(10))
+	if _, err := c.Do(context.Background(), Request{URL: server.URL}, nil); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("expected ErrResponseTooLarge, got %v", err)
+	}
+}
+
+func TestProxyReusesConnections(t *testing.T) {
+	var conns, requests atomic.Int32
+	// A plain HTTP forward proxy: requests arrive with an absolute URL.
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if !r.URL.IsAbs() {
+			http.Error(w, "not proxied", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"message":"via proxy"}`))
+	}))
+	proxy.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	proxy.Start()
+	defer proxy.Close()
+
+	c := newComponent(t, WithProxy(proxy.URL))
+	for range 5 {
+		var out dummyResponse
+		resp, err := c.Do(context.Background(), Request{URL: "http://upstream.invalid/x"}, &out)
+		if err != nil || resp.StatusCode != http.StatusOK || out.Message != "via proxy" {
+			t.Fatalf("Do = %v, %+v, %v", resp, out, err)
+		}
+	}
+	if requests.Load() != 5 {
+		t.Fatalf("expected 5 proxied requests, got %d", requests.Load())
+	}
+	if conns.Load() != 1 {
+		t.Fatalf("expected the proxy connection to be reused, got %d connections", conns.Load())
+	}
+}
+
+func TestSpanRecordsErrors(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer server.Close()
+
+	c := newComponent(t)
+	if _, err := c.Do(context.Background(), Request{URL: server.URL}, nil); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	if _, err := c.Do(context.Background(), Request{URL: server.URL}, nil); err == nil {
+		t.Fatal("expected connection error")
+	}
+
+	var errSpans int
+	for _, s := range exp.GetSpans() {
+		if s.Name == "httpc.Do" && s.Status.Code == codes.Error {
+			errSpans++
+		}
+	}
+	if errSpans != 2 {
+		t.Fatalf("expected 2 httpc.Do error spans (5xx and transport error), got %d", errSpans)
+	}
 }
