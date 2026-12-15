@@ -13,7 +13,7 @@ import (
 )
 
 func TestSlogComponentLifecycle(t *testing.T) {
-	comp := NewSlogComponent()
+	comp := New("slog")
 	if comp.ID() != "slog" {
 		t.Fatalf("expected ID 'slog', got '%s'", comp.ID())
 	}
@@ -78,13 +78,13 @@ func TestParseLogLevel(t *testing.T) {
 }
 
 func TestActivateRejectsInvalidConfig(t *testing.T) {
-	comp := NewSlogComponent()
+	comp := New("slog")
 	comp.logLevel, comp.logFormat = "warm", "json"
 	if err := comp.Activate(context.Background(), nil); err == nil {
 		t.Fatal("expected error for invalid level")
 	}
 
-	comp = NewSlogComponent()
+	comp = New("slog")
 	comp.logLevel, comp.logFormat = "info", "xml"
 	if err := comp.Activate(context.Background(), nil); err == nil {
 		t.Fatal("expected error for invalid format")
@@ -93,7 +93,7 @@ func TestActivateRejectsInvalidConfig(t *testing.T) {
 
 func TestTraceHandlerAddsTraceAndRespectsLevel(t *testing.T) {
 	var buf bytes.Buffer
-	comp := NewSlogComponent()
+	comp := New("slog")
 	comp.out = &buf
 	comp.logLevel, comp.logFormat = "info", "json"
 	prev := slog.Default()
@@ -130,7 +130,7 @@ func TestActivateAddSource(t *testing.T) {
 
 	for _, addSource := range []bool{false, true} {
 		var buf bytes.Buffer
-		comp := NewSlogComponent()
+		comp := New("slog")
 		comp.out = &buf
 		comp.logLevel, comp.logFormat, comp.addSource = "info", "json", addSource
 		if err := comp.Activate(context.Background(), nil); err != nil {

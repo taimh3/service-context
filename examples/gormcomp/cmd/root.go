@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
@@ -30,20 +33,11 @@ var serviceContextName = "service-context-gorm"
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName(serviceContextName),
-		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(otelc.NewOtel("otel")),
-		sctx.WithComponent(ginc.NewGin("gin")),
+		sctx.WithComponent(slogc.New("slog")),
+		sctx.WithComponent(otelc.New("otel")),
+		sctx.WithComponent(ginc.New("gin")),
 		sctx.WithComponent(gormc.New("postgres", gormc.WithDriver("postgres"))),
 	)
-}
-
-type GINginComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
-}
-
-type GormComponent interface {
-	GetDB() *gorm.DB
 }
 
 type pgRepo struct {
@@ -63,9 +57,9 @@ var rootCmd = &cobra.Command{
 		if err := serviceCtx.Load(context.Background()); err != nil {
 			log.Fatal(err)
 		}
-		ginComp := serviceCtx.MustGet("gin").(GINginComponent)
+		ginComp := sctx.MustGetAs[*ginc.Component](serviceCtx, "gin")
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 
 		router.Use(
 			gin.Logger(), // format log to text
@@ -98,7 +92,7 @@ var rootCmd = &cobra.Command{
 		})
 
 		// gorm component
-		db := serviceCtx.MustGet("postgres").(GormComponent)
+		db := sctx.MustGetAs[*gormc.Component](serviceCtx, "postgres")
 		pgRepo := NewPgRepo(db.GetDB())
 
 		router.GET("/number", func(c *gin.Context) {
@@ -122,10 +116,27 @@ var rootCmd = &cobra.Command{
 			tasks.GET("", taskApiService.ListTaskHdl())
 		}
 
-		// start the server
-		if err := router.Run(fmt.Sprintf(":%d", ginComp.GetPort())); err != nil {
-			log.Fatal(err)
+		if err := ginComp.Start(); err != nil {
+			slog.Error("start http server", slog.Any("error", err))
+			os.Exit(1)
 		}
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case err := <-ginComp.Err():
+			slog.Error("http server stopped", slog.Any("error", err))
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
+		slog.Info("server exited")
 	},
 }
 

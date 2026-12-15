@@ -29,9 +29,9 @@ var serviceContextName = "service-context-redis"
 
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
-		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(otelc.NewOtel("otel")),
-		sctx.WithComponent(ginc.NewGin("gin")),
+		sctx.WithComponent(slogc.New("slog")),
+		sctx.WithComponent(otelc.New("otel")),
+		sctx.WithComponent(ginc.New("gin")),
 		sctx.WithComponent(redisc.New(common.KeyCompRedis)),
 	)
 }
@@ -51,14 +51,14 @@ var rootCmd = &cobra.Command{
 		core.InitGlobalErrorContext()
 
 		redisComp := sctx.MustGetAs[*redisc.Component](serviceCtx, common.KeyCompRedis)
-		ginComp := serviceCtx.MustGet(common.KeyCompGIN).(common.GINComponent)
+		ginComp := sctx.MustGetAs[*ginc.Component](serviceCtx, common.KeyCompGIN)
 		redis := redisComp.Client()
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 		// middlewares
 		router.Use(
 			middleware.Logger(),
-			middleware.AllowCORS(),
+			middleware.CORS(middleware.CORSConfig{AllowOrigins: []string{"*"}}),
 			middleware.Recovery(serviceCtx),
 			otelgin.Middleware(serviceContextName),
 		)
@@ -103,28 +103,26 @@ var rootCmd = &cobra.Command{
 			cache.GET("", cacheApiService.ListKeysHandler())            // List keys (with optional pattern query)
 		}
 
-		srv := &http.Server{Addr: fmt.Sprintf(":%d", ginComp.GetPort()), Handler: router}
-
-		go func() {
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				slog.Error("listen error", "error", err)
-			}
-		}()
-
-		slog.Info("server started", "port", ginComp.GetPort())
-
-		// graceful shutdown
-		quit := make(chan os.Signal, 1)
-		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-		<-quit
-		slog.Info("shutting down server...")
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(ctx); err != nil {
-			slog.Error("server shutdown error", "error", err)
+		if err := ginComp.Start(); err != nil {
+			slog.Error("start http server", slog.Any("error", err))
+			os.Exit(1)
 		}
-		_ = serviceCtx.Stop(context.Background())
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case err := <-ginComp.Err():
+			slog.Error("http server stopped", slog.Any("error", err))
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
 		slog.Info("server exited")
 	},
 }

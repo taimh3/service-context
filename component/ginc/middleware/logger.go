@@ -7,17 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type PrintInfo struct {
-	ClientIP  string        `json:"client_ip"`
-	Status    int           `json:"status"`
-	Method    string        `json:"method"`
-	Path      string        `json:"path"`
-	Latency   time.Duration `json:"latency"`
-	UserAgent string        `json:"user_agent"`
-	// Deprecated: headers are no longer logged because they may carry credentials.
-	Header string `json:"header"`
-}
-
 // Logger logs one structured slog record per request.
 //
 // It logs with the request context, so trace_id/span_id are attached when the

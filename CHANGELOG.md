@@ -1,5 +1,34 @@
 # Changelog
 
+## v2.0.0 (unreleased)
+
+New module path `github.com/taimaifika/service-context/v2`. Full upgrade guide: [MIGRATION.md](MIGRATION.md).
+
+### Changed (breaking)
+- **core**: `Component` methods take a context and a private `*flag.FlagSet` (`InitFlags(fs)`, `Activate(ctx, sc)`, `Stop(ctx)`); `Load(ctx)`/`Stop(ctx)`; `OutEnv(io.Writer)`; `flagenv.Prefix`/`flagenv.Parse` replaced by `WithEnvPrefix` and an error-returning `flagenv.ParseSet`.
+- **components**: every component exports `Component` with `New(id, opts...)`; every flag is prefixed with the component ID; options now set flag defaults instead of being overwritten by them.
+- **redisc**: standalone `localhost:6379` is the default (was cluster mode with placeholder hosts).
+- **httpc**: `Do(ctx, Request, out)` replaces `MakeRequest`/`MakeRequestWithProxy`.
+- **ginc**: the component owns the `http.Server` (`Start`, graceful `Stop`); `middleware.CORS(CORSConfig)` replaces `AllowCORS`.
+
+### Fixed
+- **core**: `Stop` ran in registration order and returned on the first error; it now runs in reverse order and joins all errors. A failing `Activate` stops the components already activated. Flag parse errors are returned instead of ignored. Duplicate component IDs fail `Load`.
+- **gormc**: the "keep default transaction" flag was passed inverted to `SkipDefaultTransaction`; pool settings were skipped in debug/trace log levels; `Stop` did not close the database.
+- **httpc**: a new `http.Transport` was created for every proxied request; response bodies leaked when reading failed; transport errors were not recorded on spans.
+- **kafkac**: consumer groups ignored SASL settings.
+- **mongodbc**, **scylladbc**: `Stop` did not disconnect/close.
+- **mongodbc**, **redisc**: startup pings had no timeout.
+
+### Security
+- **jwtc**: removed the built-in default secret (it passed the 32-byte check); a secret is now required. Tokens are restricted to HS256 and must carry `exp`.
+- **ginc/middleware**: `AllowCORS` sent `Access-Control-Allow-Origin: *` with `Allow-Credentials: true`; `CORS` allow-lists origins and only sends credentials to explicit ones.
+- **kafkac**: message keys/values are no longer logged.
+
+### Added
+- `sctx.GetAs[T]` / `MustGetAs[T]`, `WithArgs`, `WithFlagSet`, `WithEnvFile`, `WithEnvPrefix`.
+- **kafkac**: trace context propagation through message headers (`ContextFromMessage`), TLS and version flags.
+- **jwtc**: issuer, audience and leeway; **mongodbc**: `-<id>-database`; **scylladbc**: consistency and local DC; **httpc**: max idle conns per host, response size limit.
+
 ## v1.8.0
 
 ### Fixed

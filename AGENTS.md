@@ -13,7 +13,7 @@
 
 ## Repo này
 
-- `service-context` là **Go library** (`github.com/taimaifika/service-context`): `core/` (ServiceContext, Component interface), `component/<name>c/` (mỗi component tự `ID/InitFlags/Activate/Stop`), `examples/` (ví dụ dùng, không phải mã thư viện).
+- `service-context` là **Go library** (`github.com/taimaifika/service-context/v2`, từ v2; v1 chỉ nhận hotfix): root package `sctx` (ServiceContext, Component interface), `core/` (error/response helpers), `component/<name>c/` (mỗi component tự `ID/InitFlags/Activate/Stop`), `examples/` (ví dụ dùng, không phải mã thư viện).
 - Không có deploy. Phát hành = Go module tag `vX.Y.Z` do workflow `release-tag.yml` tạo từ `release/vX.Y.Z` (OneFlow); không tự tạo tag.
 - Mã ticket nhánh: GitHub Issue dạng `GH-<số>` (ví dụ `feature/GH-42-redis-sentinel`).
 - Trước khi mở PR: `go build ./... && go vet ./... && go test -race ./...` (`make test`).

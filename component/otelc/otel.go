@@ -45,7 +45,6 @@ const (
 	defaultVersion          = "1.0.0"
 	defaultOtelProtocol     = OtelProtocolGRPC
 	defaultIsEnabled        = true
-	defaultPrefix           = "otel"
 	defaultEnvironment      = "development"
 	defaultLanguage         = "go"
 	defaultSamplerRatio     = 1.0
@@ -76,10 +75,11 @@ type config struct {
 	metricExportInterval time.Duration
 }
 
-type otelComponent struct {
+// Component sets up the global OpenTelemetry trace, metric and log providers.
+// Flags for ID "otel": -otel-service-name, -otel-exporter-otlp-endpoint, ...
+type Component struct {
 	*config
-	id     string
-	prefix string
+	id string
 
 	ctx context.Context
 
@@ -87,53 +87,54 @@ type otelComponent struct {
 	shutdown func(context.Context) error
 }
 
-type Option func(*otelComponent)
+type Option func(*Component)
 
 func WithServiceName(name string) Option {
-	return func(oc *otelComponent) {
+	return func(oc *Component) {
 		oc.serviceName = name
 	}
 }
 
 func WithServiceVersion(version string) Option {
-	return func(oc *otelComponent) {
+	return func(oc *Component) {
 		oc.serviceVersion = version
 	}
 }
 
 func WithEnvironment(env string) Option {
-	return func(oc *otelComponent) {
+	return func(oc *Component) {
 		oc.environment = env
 	}
 }
 
 func WithEndpoint(endpoint string) Option {
-	return func(oc *otelComponent) {
+	return func(oc *Component) {
 		oc.exporterOtlpEndpoint = endpoint
 	}
 }
 
 func WithProtocol(protocol string) Option {
-	return func(oc *otelComponent) {
+	return func(oc *Component) {
 		oc.exporterOtlpProtocol = protocol
 	}
 }
 
-func WithPrefix(prefix string) Option {
-	return func(oc *otelComponent) {
-		oc.prefix = prefix
-	}
-}
-
-func NewOtel(id string, opts ...Option) *otelComponent {
-	oc := &otelComponent{
+func New(id string, opts ...Option) *Component {
+	oc := &Component{
 		config: &config{
+			isEnabled:            defaultIsEnabled,
+			serviceName:          defaultNameService,
+			serviceVersion:       defaultVersion,
+			environment:          defaultEnvironment,
+			exporterOtlpProtocol: defaultOtelProtocol,
+			isEnabledTrace:       true,
+			isEnabledMetric:      true,
+			isEnabledLog:         true,
 			tracesSamplerRatio:   defaultSamplerRatio,
 			metricExportInterval: defaultMetricInterval,
 		},
-		id:     id,
-		ctx:    context.Background(),
-		prefix: defaultPrefix,
+		id:  id,
+		ctx: context.Background(),
 	}
 	for _, opt := range opts {
 		opt(oc)
@@ -141,39 +142,39 @@ func NewOtel(id string, opts ...Option) *otelComponent {
 	return oc
 }
 
-func (oc *otelComponent) ID() string {
+func (oc *Component) ID() string {
 	return oc.id
 }
 
-func (oc *otelComponent) InitFlags(fs *flag.FlagSet) {
-
-	fs.BoolVar(&oc.isEnabled, oc.prefix+"-is-enabled", defaultIsEnabled, "Enable otel service")
+func (oc *Component) InitFlags(fs *flag.FlagSet) {
+	p := oc.id
+	fs.BoolVar(&oc.isEnabled, p+"-is-enabled", oc.isEnabled, "Enable otel service")
 
 	// otel attributes
 	// OTEL_SERVICE_NAME
-	fs.StringVar(&oc.serviceName, oc.prefix+"-service-name", defaultNameService, "The service name must be the same APP_NAME in .env")
+	fs.StringVar(&oc.serviceName, p+"-service-name", oc.serviceName, "Service name (empty = the service context name)")
 	// OTEL_SERVICE_VERSION
-	fs.StringVar(&oc.serviceVersion, oc.prefix+"-service-version", defaultVersion, "The service version must be the same release, e.g. 1.0.0")
+	fs.StringVar(&oc.serviceVersion, p+"-service-version", oc.serviceVersion, "The service version must be the same release, e.g. 1.0.0")
 	// OTEL_ENVIRONMENT
-	fs.StringVar(&oc.environment, oc.prefix+"-environment", defaultEnvironment, "The environment name, e.g. development, staging, and production")
+	fs.StringVar(&oc.environment, p+"-environment", oc.environment, "The environment name, e.g. development, staging, and production")
 
 	// otel exporter
 	// OTEL_EXPORTER_OTLP_PROTOCOL
-	fs.StringVar(&oc.exporterOtlpProtocol, oc.prefix+"-exporter-otlp-protocol", defaultOtelProtocol, "Otel protocol: grpc | http | http/protobuf (http/protobuf = http)")
+	fs.StringVar(&oc.exporterOtlpProtocol, p+"-exporter-otlp-protocol", oc.exporterOtlpProtocol, "Otel protocol: grpc | http | http/protobuf (http/protobuf = http)")
 	// OTEL_EXPORTER_OTLP_ENDPOINT
-	fs.StringVar(&oc.exporterOtlpEndpoint, oc.prefix+"-exporter-otlp-endpoint", "", "Otel otlp endpoint, e.g. http://localhost:4317")
+	fs.StringVar(&oc.exporterOtlpEndpoint, p+"-exporter-otlp-endpoint", oc.exporterOtlpEndpoint, "Otel otlp endpoint, e.g. http://localhost:4317")
 
 	// otel features
-	fs.BoolVar(&oc.isEnabledTrace, oc.prefix+"-is-enabled-trace", true, "Enable otel trace")
-	fs.BoolVar(&oc.isEnabledMetric, oc.prefix+"-is-enabled-metric", true, "Enable otel metric")
-	fs.BoolVar(&oc.isEnabledLog, oc.prefix+"-is-enabled-log", true, "Enable otel log")
+	fs.BoolVar(&oc.isEnabledTrace, p+"-is-enabled-trace", oc.isEnabledTrace, "Enable otel trace")
+	fs.BoolVar(&oc.isEnabledMetric, p+"-is-enabled-metric", oc.isEnabledMetric, "Enable otel metric")
+	fs.BoolVar(&oc.isEnabledLog, p+"-is-enabled-log", oc.isEnabledLog, "Enable otel log")
 
 	// tuning
-	fs.Float64Var(&oc.tracesSamplerRatio, oc.prefix+"-traces-sampler-ratio", defaultSamplerRatio, "Fraction of new traces to sample, 0..1 (parent-based). Default 1")
-	fs.DurationVar(&oc.metricExportInterval, oc.prefix+"-metric-export-interval", defaultMetricInterval, "Metric export interval, e.g. 60s. Default 1m")
+	fs.Float64Var(&oc.tracesSamplerRatio, p+"-traces-sampler-ratio", oc.tracesSamplerRatio, "Fraction of new traces to sample, 0..1 (parent-based)")
+	fs.DurationVar(&oc.metricExportInterval, p+"-metric-export-interval", oc.metricExportInterval, "Metric export interval, e.g. 60s")
 }
 
-func (oc *otelComponent) Activate(_ context.Context, sv sctx.ServiceContext) error {
+func (oc *Component) Activate(_ context.Context, sv sctx.ServiceContext) error {
 	// otel is not enabled
 	if !oc.isEnabled {
 		return nil
@@ -200,7 +201,7 @@ func (oc *otelComponent) Activate(_ context.Context, sv sctx.ServiceContext) err
 }
 
 // Stop flushes and shuts down the providers. It is a no-op when otel is disabled.
-func (oc *otelComponent) Stop(_ context.Context) error {
+func (oc *Component) Stop(_ context.Context) error {
 	if oc.shutdown == nil {
 		return nil
 	}
@@ -212,7 +213,7 @@ func (oc *otelComponent) Stop(_ context.Context) error {
 }
 
 // Configure configures the service.
-func (oc *otelComponent) Configure() error {
+func (oc *Component) Configure() error {
 	// Check if the servicename is empty
 	if oc.serviceName == "" {
 		return errors.New("otel service name is empty")
@@ -266,7 +267,7 @@ func normalizeProtocol(p string) (string, error) {
 
 // setupOTelSdk bootstraps the OpenTelemetry pipeline.
 // If it does not return an error, make sure to call shutdown for proper cleanup.
-func (oc *otelComponent) setupOTelSdk() (shutdown func(context.Context) error, err error) {
+func (oc *Component) setupOTelSdk() (shutdown func(context.Context) error, err error) {
 	var shutdownFuncs []func(context.Context) error
 
 	// shutdown calls cleanup functions registered via shutdownFuncs.
@@ -345,7 +346,7 @@ func newPropagator() propagation.TextMapPropagator {
 }
 
 // newTraceProvider creates a new trace provider.
-func (oc *otelComponent) newTraceProvider() (*trace.TracerProvider, error) {
+func (oc *Component) newTraceProvider() (*trace.TracerProvider, error) {
 	var traceExporter trace.SpanExporter
 
 	if oc.isOtlpProtocolEnabled() {
@@ -374,7 +375,7 @@ func (oc *otelComponent) newTraceProvider() (*trace.TracerProvider, error) {
 	return traceProvider, nil
 }
 
-func (oc *otelComponent) getOtlpHTTPEndpointOptions() (endpoint string, insecure bool) {
+func (oc *Component) getOtlpHTTPEndpointOptions() (endpoint string, insecure bool) {
 	ep := oc.exporterOtlpEndpoint
 	if strings.HasPrefix(ep, "https://") {
 		return strings.TrimSuffix(strings.TrimPrefix(ep, "https://"), "/"), false
@@ -385,7 +386,7 @@ func (oc *otelComponent) getOtlpHTTPEndpointOptions() (endpoint string, insecure
 	return strings.TrimSuffix(ep, "/"), strings.Contains(ep, "localhost") || strings.Contains(ep, "127.0.0.1")
 }
 
-func (oc *otelComponent) getOtlpGRPCEndpointOptions() (endpoint string, insecure bool) {
+func (oc *Component) getOtlpGRPCEndpointOptions() (endpoint string, insecure bool) {
 	ep := oc.exporterOtlpEndpoint
 	if strings.HasPrefix(ep, "https://") {
 		return strings.TrimSuffix(strings.TrimPrefix(ep, "https://"), "/"), false
@@ -397,7 +398,7 @@ func (oc *otelComponent) getOtlpGRPCEndpointOptions() (endpoint string, insecure
 }
 
 // newOtlpTraceExporter creates a new OTLP trace exporter. (gRPC or HTTP)
-func (oc *otelComponent) newOtlpTraceExporter() (trace.SpanExporter, error) {
+func (oc *Component) newOtlpTraceExporter() (trace.SpanExporter, error) {
 	if oc.exporterOtlpProtocol == OtelProtocolHTTP {
 		host, isInsecure := oc.getOtlpHTTPEndpointOptions()
 		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(host)}
@@ -416,7 +417,7 @@ func (oc *otelComponent) newOtlpTraceExporter() (trace.SpanExporter, error) {
 }
 
 // newResource creates a new resource with service.name and service.namespace.
-func (oc *otelComponent) newResource() *resource.Resource {
+func (oc *Component) newResource() *resource.Resource {
 	res, err := resource.Merge(
 		resource.Default(),
 		resource.NewSchemaless(
@@ -439,7 +440,7 @@ func (oc *otelComponent) newResource() *resource.Resource {
 }
 
 // newMeterProvider creates a new meter provider.
-func (oc *otelComponent) newMeterProvider() (*metric.MeterProvider, error) {
+func (oc *Component) newMeterProvider() (*metric.MeterProvider, error) {
 	var metricExporter metric.Exporter
 	if oc.isOtlpProtocolEnabled() {
 		// Exporter to otlp
@@ -466,7 +467,7 @@ func (oc *otelComponent) newMeterProvider() (*metric.MeterProvider, error) {
 }
 
 // newOtlpMetricExporter creates a new OTLP metric exporter. (gRPC or HTTP)
-func (oc *otelComponent) newOtlpMetricExporter() (metric.Exporter, error) {
+func (oc *Component) newOtlpMetricExporter() (metric.Exporter, error) {
 	if oc.exporterOtlpProtocol == OtelProtocolHTTP {
 		host, isInsecure := oc.getOtlpHTTPEndpointOptions()
 		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpoint(host)}
@@ -485,7 +486,7 @@ func (oc *otelComponent) newOtlpMetricExporter() (metric.Exporter, error) {
 }
 
 // newLoggerProvider creates a new logger provider.
-func (oc *otelComponent) newLoggerProvider() (*log.LoggerProvider, error) {
+func (oc *Component) newLoggerProvider() (*log.LoggerProvider, error) {
 	var logExporter log.Exporter
 	if oc.isOtlpProtocolEnabled() {
 		// Exporter to otlp
@@ -512,7 +513,7 @@ func (oc *otelComponent) newLoggerProvider() (*log.LoggerProvider, error) {
 }
 
 // newOtlpLogExporter creates a new OTLP log exporter. (gRPC or HTTP)
-func (oc *otelComponent) newOtlpLogExporter() (log.Exporter, error) {
+func (oc *Component) newOtlpLogExporter() (log.Exporter, error) {
 	if oc.exporterOtlpProtocol == OtelProtocolHTTP {
 		host, isInsecure := oc.getOtlpHTTPEndpointOptions()
 		opts := []otlploghttp.Option{otlploghttp.WithEndpoint(host)}
@@ -531,7 +532,7 @@ func (oc *otelComponent) newOtlpLogExporter() (log.Exporter, error) {
 }
 
 // IsOtlpProtocolEnabled returns true if the otlp protocol is enabled.
-func (oc *otelComponent) isOtlpProtocolEnabled() bool {
+func (oc *Component) isOtlpProtocolEnabled() bool {
 	return oc.exporterOtlpEndpoint != OtelPrintToConsole
 }
 

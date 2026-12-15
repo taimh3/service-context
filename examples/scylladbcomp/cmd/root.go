@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
@@ -28,9 +31,9 @@ const serviceName = "simple-clean-architecture"
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName(serviceName),
-		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(otelc.NewOtel(common.KeyCompOtel)),
-		sctx.WithComponent(ginc.NewGin(common.KeyCompGin)),
+		sctx.WithComponent(slogc.New("slog")),
+		sctx.WithComponent(otelc.New(common.KeyCompOtel)),
+		sctx.WithComponent(ginc.New(common.KeyCompGin)),
 		sctx.WithComponent(scylladbc.New(common.KeyCompScylla)),
 
 		sctx.WithComponent(NewConfig()),
@@ -49,11 +52,11 @@ var rootCmd = &cobra.Command{
 		}
 
 		// Load Gin component
-		ginComp := serviceCtx.MustGet(common.KeyCompGin).(common.GinComponent)
+		ginComp := sctx.MustGetAs[*ginc.Component](serviceCtx, common.KeyCompGin)
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 		router.Use(
-			middleware.AllowCORS(),
+			middleware.CORS(middleware.CORSConfig{AllowOrigins: []string{"*"}}),
 			otelgin.Middleware(
 				serviceCtx.GetName(),
 				otelgin.WithTracerProvider(otel.GetTracerProvider()),
@@ -72,11 +75,27 @@ var rootCmd = &cobra.Command{
 		v1 := router.Group("/v1")
 		exampleRoutes(v1, serviceCtx)
 
-		// Start the server
-		if err := router.Run(fmt.Sprintf(":%d", ginComp.GetPort())); err != nil {
-			slog.Error("Service start error", "error", err)
-			panic(err)
+		if err := ginComp.Start(); err != nil {
+			slog.Error("start http server", slog.Any("error", err))
+			os.Exit(1)
 		}
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case err := <-ginComp.Err():
+			slog.Error("http server stopped", slog.Any("error", err))
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
+		slog.Info("server exited")
 	},
 }
 

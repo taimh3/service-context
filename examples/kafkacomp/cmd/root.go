@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/taimaifika/service-context/v2/component/kafkac"
@@ -17,7 +18,7 @@ import (
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName("kafka-example"),
-		sctx.WithComponent(slogc.NewSlogComponent()),
+		sctx.WithComponent(slogc.New("slog")),
 		sctx.WithComponent(kafkac.New("kafka")),
 	)
 }
@@ -70,6 +71,11 @@ var rootCmd = &cobra.Command{
 		}
 		slog.Info("Message sent successfully", "message", msg)
 
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
 	},
 }
 

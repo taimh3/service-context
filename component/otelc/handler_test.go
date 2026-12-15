@@ -3,6 +3,7 @@ package otelc
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -33,8 +34,8 @@ func TestNormalizeProtocol(t *testing.T) {
 }
 
 func TestConfigureValidation(t *testing.T) {
-	newOC := func() *otelComponent {
-		oc := NewOtel("otel")
+	newOC := func() *Component {
+		oc := New("otel")
 		oc.serviceName = "svc"
 		return oc
 	}
@@ -69,7 +70,7 @@ func TestConfigureValidation(t *testing.T) {
 }
 
 func TestStopWhenDisabledDoesNotPanic(t *testing.T) {
-	oc := NewOtel("otel")
+	oc := New("otel")
 	oc.isEnabled = false
 	if err := oc.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate() error: %v", err)
@@ -123,5 +124,13 @@ func TestBaseHandlerReplacesStdDefaultHandler(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("fan-out handler deadlocked")
+	}
+}
+
+func TestOptionsSurviveInitFlags(t *testing.T) {
+	oc := New("otel", WithServiceName("svc"), WithEndpoint("collector:4317"), WithProtocol("http"))
+	oc.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
+	if oc.serviceName != "svc" || oc.exporterOtlpEndpoint != "collector:4317" || oc.exporterOtlpProtocol != "http" {
+		t.Fatalf("options overwritten by flag defaults: %+v", oc.config)
 	}
 }

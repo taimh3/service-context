@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
@@ -20,14 +23,9 @@ import (
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName("service-context-otelcomp"),
-		sctx.WithComponent(ginc.NewGin("gin")),
-		sctx.WithComponent(otelc.NewOtel("otel")),
+		sctx.WithComponent(ginc.New("gin")),
+		sctx.WithComponent(otelc.New("otel")),
 	)
-}
-
-type GINComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
 }
 
 var rootCmd = &cobra.Command{
@@ -41,9 +39,9 @@ var rootCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		comp := serviceCtx.MustGet("gin").(GINComponent)
+		comp := sctx.MustGetAs[*ginc.Component](serviceCtx, "gin")
 
-		router := comp.GetRouter()
+		router := comp.Router()
 
 		router.Use(gin.Recovery(), gin.Logger(), otelgin.Middleware(serviceCtx.GetName()))
 
@@ -64,10 +62,27 @@ var rootCmd = &cobra.Command{
 			c.JSON(http.StatusOK, gin.H{"data": "pong"})
 		})
 
-		if err := router.Run(fmt.Sprintf(":%d", comp.GetPort())); err != nil {
-			slog.Error("router execution failed", slog.Any("error", err))
+		if err := comp.Start(); err != nil {
+			slog.Error("start http server", slog.Any("error", err))
 			os.Exit(1)
 		}
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case err := <-comp.Err():
+			slog.Error("http server stopped", slog.Any("error", err))
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
+		slog.Info("server exited")
 	},
 }
 
