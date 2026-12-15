@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
 	sctx "github.com/taimaifika/service-context/v2"
 	"github.com/taimaifika/service-context/v2/component/ginc"
@@ -15,11 +14,6 @@ func newServiceCtx() sctx.ServiceContext {
 		sctx.WithName("simple-gin-http"),
 		sctx.WithComponent(ginc.New("gin")),
 	)
-}
-
-type GINComponent interface {
-	Port() int
-	Router() *gin.Engine
 }
 
 var outEnvCmd = &cobra.Command{

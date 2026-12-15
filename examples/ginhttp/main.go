@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
@@ -17,11 +16,6 @@ import (
 	"github.com/taimaifika/service-context/v2/component/ginc/middleware"
 )
 
-type GINComponent interface {
-	Port() int
-	Router() *gin.Engine
-}
-
 func main() {
 	const compId = "gin"
 
@@ -34,7 +28,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	comp := serviceCtx.MustGet(compId).(GINComponent)
+	comp := sctx.MustGetAs[*ginc.Component](serviceCtx, compId)
 
 	router := comp.Router()
 	router.Use(
@@ -46,47 +40,31 @@ func main() {
 	// Demo serve a handler with service-context
 	router.GET("/demo", demoHdl(serviceCtx))
 
-	// Source code from: https://gin-gonic.com/docs/examples/graceful-restart-or-stop/
-	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", comp.Port()),
-		Handler: router,
+	if err := comp.Start(); err != nil {
+		log.Fatal(err)
 	}
 
-	go func() {
-		// service connections
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("listen error", slog.String("error", err.Error()))
-		}
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	// Wait for interrupt signal to gracefully shutdown the server with
-	// a timeout of 5 seconds.
-	quit := make(chan os.Signal, 1)
-	// kill (no param) default send syscanll.SIGTERM
-	// kill -2 is syscall.SIGINT
-	// kill -9 is syscall. SIGKILL but can"t be catch, so don't need add it
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	select {
+	case <-ctx.Done():
+	case err := <-comp.Err():
+		slog.Error("http server stopped", slog.Any("error", err))
+	}
 
-	slog.Info("Shutdown Server ...")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := srv.Shutdown(ctx); err != nil {
-		slog.Error("Server Shutdown", slog.String("error", err.Error()))
+	if err := serviceCtx.Stop(shutdownCtx); err != nil {
+		slog.Error("stop service context", slog.Any("error", err))
 	}
-
-	<-ctx.Done()
-	slog.Info("timeout of 5 seconds.")
-
-	_ = serviceCtx.Stop(context.Background())
 	slog.Info("Server exited")
 }
 
 func demoHdl(serviceCtx sctx.ServiceContext) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		slog.Info("Service %s is running with % env\n", serviceCtx.GetName(), serviceCtx.EnvName())
+		slog.Info("demo handler called", slog.String("service", serviceCtx.GetName()), slog.String("env", serviceCtx.EnvName()))
 
 		c.JSON(http.StatusOK, gin.H{"data": true})
 	}

@@ -23,9 +23,11 @@ func main() {
 		log.Fatal(err)
 	}
 
-	comp := serviceCtx.MustGet(compId).(CanGetValue)
+	comp := sctx.MustGetAs[CanGetValue](serviceCtx, compId)
 
 	log.Println(comp.GetValue())
 
-	_ = serviceCtx.Stop(context.Background())
+	if err := serviceCtx.Stop(context.Background()); err != nil {
+		log.Fatal(err)
+	}
 }

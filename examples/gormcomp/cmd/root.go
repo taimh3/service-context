@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
@@ -37,15 +40,6 @@ func newServiceCtx() sctx.ServiceContext {
 	)
 }
 
-type GINginComponent interface {
-	Port() int
-	Router() *gin.Engine
-}
-
-type GormComponent interface {
-	GetDB() *gorm.DB
-}
-
 type pgRepo struct {
 	db *gorm.DB
 }
@@ -63,7 +57,7 @@ var rootCmd = &cobra.Command{
 		if err := serviceCtx.Load(context.Background()); err != nil {
 			log.Fatal(err)
 		}
-		ginComp := serviceCtx.MustGet("gin").(GINginComponent)
+		ginComp := sctx.MustGetAs[*ginc.Component](serviceCtx, "gin")
 
 		router := ginComp.Router()
 
@@ -98,7 +92,7 @@ var rootCmd = &cobra.Command{
 		})
 
 		// gorm component
-		db := serviceCtx.MustGet("postgres").(GormComponent)
+		db := sctx.MustGetAs[*gormc.Component](serviceCtx, "postgres")
 		pgRepo := NewPgRepo(db.GetDB())
 
 		router.GET("/number", func(c *gin.Context) {
@@ -122,10 +116,27 @@ var rootCmd = &cobra.Command{
 			tasks.GET("", taskApiService.ListTaskHdl())
 		}
 
-		// start the server
-		if err := router.Run(fmt.Sprintf(":%d", ginComp.Port())); err != nil {
-			log.Fatal(err)
+		if err := ginComp.Start(); err != nil {
+			slog.Error("start http server", slog.Any("error", err))
+			os.Exit(1)
 		}
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case err := <-ginComp.Err():
+			slog.Error("http server stopped", slog.Any("error", err))
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
+		slog.Info("server exited")
 	},
 }
 

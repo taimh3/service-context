@@ -21,7 +21,7 @@ func (s *simpleComponent) ID() string {
 }
 
 func (s *simpleComponent) InitFlags(fs *flag.FlagSet) {
-	fs.StringVar(&s.value, "simple-value", "demo", "Value in string")
+	fs.StringVar(&s.value, s.id+"-value", "demo", "Value in string")
 }
 
 func (s *simpleComponent) Activate(_ context.Context, _ sctx.ServiceContext) error {
