@@ -39,11 +39,6 @@ func newServiceCtx() sctx.ServiceContext {
 	)
 }
 
-type GINComponent interface {
-	Port() int
-	Router() *gin.Engine
-}
-
 var rootCmd = &cobra.Command{
 	Use:   "app",
 	Short: "Start mongodb api service",
@@ -56,7 +51,7 @@ var rootCmd = &cobra.Command{
 		}
 
 		mongoComp := sctx.MustGetAs[*mongodbc.Component](serviceCtx, "mongodb")
-		ginComp := serviceCtx.MustGet("gin").(GINComponent)
+		ginComp := sctx.MustGetAs[*ginc.Component](serviceCtx, "gin")
 
 		router := ginComp.Router()
 		// middlewares
@@ -166,28 +161,26 @@ var rootCmd = &cobra.Command{
 			c.JSON(http.StatusOK, gin.H{"deleted": res.DeletedCount})
 		})
 
-		srv := &http.Server{Addr: fmt.Sprintf(":%d", ginComp.Port()), Handler: router}
-
-		go func() {
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				slog.Error("listen error", "error", err)
-			}
-		}()
-
-		slog.Info("server started", "port", ginComp.Port())
-
-		// graceful shutdown
-		quit := make(chan os.Signal, 1)
-		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-		<-quit
-		slog.Info("shutting down server...")
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(ctx); err != nil {
-			slog.Error("server shutdown error", "error", err)
+		if err := ginComp.Start(); err != nil {
+			slog.Error("start http server", slog.Any("error", err))
+			os.Exit(1)
 		}
-		_ = serviceCtx.Stop(context.Background())
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		select {
+		case <-ctx.Done():
+		case err := <-ginComp.Err():
+			slog.Error("http server stopped", slog.Any("error", err))
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := serviceCtx.Stop(shutdownCtx); err != nil {
+			slog.Error("stop service context", slog.Any("error", err))
+		}
 		slog.Info("server exited")
 	},
 }
