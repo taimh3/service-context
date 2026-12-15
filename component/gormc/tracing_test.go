@@ -10,7 +10,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-func newTracedSQLite(t *testing.T, includeQueryVars bool) (*gormDB, *tracetest.InMemoryExporter) {
+func newTracedSQLite(t *testing.T, includeQueryVars bool) (*Component, *tracetest.InMemoryExporter) {
 	t.Helper()
 
 	exp := tracetest.NewInMemoryExporter()
@@ -22,16 +22,16 @@ func newTracedSQLite(t *testing.T, includeQueryVars bool) (*gormDB, *tracetest.I
 		_ = tp.Shutdown(t.Context())
 	})
 
-	dbComp := NewGormDB("db", "")
-	dbComp.GormOpt.dbType = "sqlite"
-	dbComp.GormOpt.dsn = "file:" + t.Name() + "?mode=memory&cache=shared"
-	dbComp.GormOpt.logLevel = "info"
+	dbComp := New("db")
+	dbComp.driver = "sqlite"
+	dbComp.dsn = "file:" + t.Name() + "?mode=memory&cache=shared"
+	dbComp.logLevel = "info"
 	// Keep one connection alive: a shared in-memory SQLite DB is dropped when its last connection closes.
-	dbComp.GormOpt.maxOpenConnections = 1
-	dbComp.GormOpt.maxIdleConnections = 1
-	dbComp.GormOpt.isPluginOpenTelemetry = true
-	dbComp.GormOpt.isPluginOpenTelemetryMetrics = false
-	dbComp.GormOpt.isPluginOpenTelemetryQueryVars = includeQueryVars
+	dbComp.maxOpenConns = 1
+	dbComp.maxIdleConns = 1
+	dbComp.otel = true
+	dbComp.otelMetrics = false
+	dbComp.otelQueryVars = includeQueryVars
 
 	if err := dbComp.Activate(context.Background(), nil); err != nil {
 		t.Fatalf("Activate error: %v", err)
