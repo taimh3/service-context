@@ -3,8 +3,8 @@
 #   Build + test lại đúng commit cuối của nhánh, rồi gắn tag Go module vX.Y.Z (người dùng `go get ...@vX.Y.Z`).
 # Căn cứ: PPAC OneFlow §4 (tag chỉ pipeline tạo); Versioning §2.2.
 # Cần .github/scripts/oneflow-version.sh.
-# Token đẩy tag: GitHub App release nếu có Variable RELEASE_APP_CLIENT_ID + Secret RELEASE_APP_KEY (khuyến nghị, đi
-# cùng tag ruleset `v*` chỉ cho App bypass); chưa có App thì dùng GITHUB_TOKEN (contents: write).
+# Token đẩy tag: GITHUB_TOKEN (contents: write), không cần GitHub App hay secret. Tag do GITHUB_TOKEN tạo KHÔNG kích
+# hoạt workflow khác; repo library không có workflow chạy theo tag nên không ảnh hưởng.
 name: release-tag
 
 on:
@@ -22,20 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write # chỉ dùng khi fallback GITHUB_TOKEN
+      contents: write # đẩy tag vX.Y.Z bằng GITHUB_TOKEN
     steps:
-      - name: Release app token
-        id: release-token
-        if: vars.RELEASE_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_KEY }}
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ steps.release-token.outputs.token || github.token }}
 
       # Từ chối mọi ref không phải release/* hoặc hotfix/*.
       - name: Compute version
@@ -66,8 +57,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git config user.name "ppac-release-bot"
-          git config user.email "release-bot@ppac.co.uk"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "Release ${VERSION}" "$GITHUB_SHA"
           git push origin "refs/tags/${VERSION}"
           echo "::notice::Đã gắn ${VERSION} trên ${GITHUB_SHA::7}. Người dùng nâng bằng: go get github.com/taimaifika/service-context@${VERSION}"
