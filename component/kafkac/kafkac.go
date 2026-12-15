@@ -85,7 +85,7 @@ func (c *Component) InitFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.maxRetries, p+"max-retries", c.maxRetries, "Producer max retries")
 	fs.DurationVar(&c.timeout, p+"timeout", c.timeout, "Producer timeout waiting for acks")
 	fs.StringVar(&c.saslUser, p+"sasl-user", c.saslUser, "SASL/PLAIN user (empty disables SASL)")
-	fs.StringVar(&c.saslPass, p+"sasl-pass", c.saslPass, "SASL/PLAIN password")
+	sctx.SecretVar(fs, &c.saslPass, p+"sasl-pass", c.saslPass, "SASL/PLAIN password")
 	fs.BoolVar(&c.tls, p+"tls", c.tls, "Connect with TLS")
 	fs.BoolVar(&c.tlsInsecure, p+"tls-insecure-skip-verify", c.tlsInsecure, "Skip TLS certificate verification (testing only)")
 }

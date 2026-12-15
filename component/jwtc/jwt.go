@@ -63,7 +63,7 @@ func (c *Component) ID() string { return c.id }
 
 func (c *Component) InitFlags(fs *flag.FlagSet) {
 	p := c.id + "-"
-	fs.StringVar(&c.secret, p+"secret", c.secret, "HMAC secret used to sign tokens (required, at least 32 bytes)")
+	sctx.SecretVar(fs, &c.secret, p+"secret", c.secret, "HMAC secret used to sign tokens (required, at least 32 bytes)")
 	fs.DurationVar(&c.expiry, p+"expiry", c.expiry, "Token lifetime, e.g. 168h")
 	fs.StringVar(&c.issuer, p+"issuer", c.issuer, "Issuer (iss) set on issued tokens and required on parsed tokens; empty to disable")
 	fs.StringVar(&c.audience, p+"audience", c.audience, "Audience (aud) set on issued tokens and required on parsed tokens; empty to disable")
@@ -84,7 +84,7 @@ func (c *Component) Stop(_ context.Context) error { return nil }
 
 // IssueToken signs a token with jti=id and sub=sub. It returns the token and
 // its lifetime in seconds.
-func (c *Component) IssueToken(_ context.Context, id, sub string) (token string, expSecs int, err error) {
+func (c *Component) IssueToken(ctx context.Context, id, sub string) (token string, expSecs int, err error) {
 	now := time.Now().UTC()
 
 	claims := jwt.RegisteredClaims{
@@ -99,16 +99,35 @@ func (c *Component) IssueToken(_ context.Context, id, sub string) (token string,
 		claims.Audience = jwt.ClaimStrings{c.audience}
 	}
 
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(c.secret))
+	signed, err := c.IssueClaims(ctx, claims)
 	if err != nil {
-		return "", 0, fmt.Errorf("jwtc: sign token: %w", err)
+		return "", 0, err
 	}
 	return signed, int(c.expiry / time.Second), nil
 }
 
+// IssueClaims signs arbitrary jwt.Claims with HS256 using the configured secret.
+func (c *Component) IssueClaims(_ context.Context, claims jwt.Claims) (string, error) {
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(c.secret))
+	if err != nil {
+		return "", fmt.Errorf("jwtc: sign token: %w", err)
+	}
+	return signed, nil
+}
+
 // ParseToken verifies the signature (HS256 only), exp/nbf/iat and, when
 // configured, iss and aud.
-func (c *Component) ParseToken(_ context.Context, tokenString string) (*jwt.RegisteredClaims, error) {
+func (c *Component) ParseToken(ctx context.Context, tokenString string) (*jwt.RegisteredClaims, error) {
+	var claims jwt.RegisteredClaims
+	if err := c.ParseClaims(ctx, tokenString, &claims); err != nil {
+		return nil, err
+	}
+	return &claims, nil
+}
+
+// ParseClaims verifies tokenString (HS256 only, exp required, optional iss/aud)
+// and decodes the payload into claims.
+func (c *Component) ParseClaims(_ context.Context, tokenString string, claims jwt.Claims) error {
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 		jwt.WithExpirationRequired(),
@@ -122,15 +141,14 @@ func (c *Component) ParseToken(_ context.Context, tokenString string) (*jwt.Regi
 		opts = append(opts, jwt.WithAudience(c.audience))
 	}
 
-	var claims jwt.RegisteredClaims
-	token, err := jwt.ParseWithClaims(tokenString, &claims, func(*jwt.Token) (any, error) {
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(*jwt.Token) (any, error) {
 		return []byte(c.secret), nil
 	}, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 	if !token.Valid {
-		return nil, ErrInvalidToken
+		return ErrInvalidToken
 	}
-	return &claims, nil
+	return nil
 }

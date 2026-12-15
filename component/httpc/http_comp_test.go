@@ -93,6 +93,20 @@ func TestDo(t *testing.T) {
 		}
 	})
 
+	t.Run("non-2xx with out skips JSON decode", func(t *testing.T) {
+		badGw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("<html>502 Bad Gateway</html>"))
+		}))
+		defer badGw.Close()
+
+		var out dummyResponse
+		resp, err := c.Do(context.Background(), Request{URL: badGw.URL}, &out)
+		if err != nil || resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("Do = %v, %v", resp, err)
+		}
+	})
+
 	t.Run("non-2xx is not an error", func(t *testing.T) {
 		resp, err := c.Do(context.Background(), Request{URL: server.URL}, nil)
 		if err != nil || resp.StatusCode != http.StatusBadRequest {
@@ -154,6 +168,20 @@ func TestProxyReusesConnections(t *testing.T) {
 	}
 }
 
+func TestPerRequestTimeoutCanExceedClientDefault(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(60 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	c := newComponent(t, WithTimeout(20*time.Millisecond))
+	resp, err := c.Do(context.Background(), Request{URL: server.URL, Timeout: 300 * time.Millisecond}, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected request with longer per-call timeout to succeed, got %v, %v", resp, err)
+	}
+}
+
 func TestSpanRecordsErrors(t *testing.T) {
 	exp := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
@@ -175,13 +203,17 @@ func TestSpanRecordsErrors(t *testing.T) {
 		t.Fatal("expected connection error")
 	}
 
+	spans := exp.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("expected exactly 2 spans (no double-span), got %d", len(spans))
+	}
 	var errSpans int
-	for _, s := range exp.GetSpans() {
-		if s.Name == "httpc.Do" && s.Status.Code == codes.Error {
+	for _, s := range spans {
+		if s.Status.Code == codes.Error {
 			errSpans++
 		}
 	}
 	if errSpans != 2 {
-		t.Fatalf("expected 2 httpc.Do error spans (5xx and transport error), got %d", errSpans)
+		t.Fatalf("expected 2 error spans (5xx and transport error), got %d", errSpans)
 	}
 }

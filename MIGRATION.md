@@ -190,6 +190,13 @@ longer logged.
 | `-<id>-keyspace-class`, `-<id>-keyspace-replication-factor` | removed (they were never used) |
 | — | `-<id>-consistency` (`LOCAL_QUORUM`), `-<id>-local-dc` |
 
+If your service uses `scylladbc`, keep this `replace` in your own `go.mod`
+(Go ignores `replace` directives in dependency modules):
+
+```go
+replace github.com/gocql/gocql => github.com/scylladb/gocql v1.15.2
+```
+
 ### slogc / otelc
 
 | v1 | v2 |

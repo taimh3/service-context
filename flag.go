@@ -9,6 +9,24 @@ import (
 	"github.com/taimaifika/service-context/v2/flagenv"
 )
 
+type secretValue struct {
+	p *string
+}
+
+func (v *secretValue) String() string { return "" }
+
+func (v *secretValue) Set(s string) error {
+	*v.p = s
+	return nil
+}
+
+// SecretVar registers a string flag whose value is never printed as a default
+// in usage text or OutEnv templates. Use it for secrets, passwords, and DSNs.
+func SecretVar(fs *flag.FlagSet, p *string, name, value, usage string) {
+	*p = value
+	fs.Var(&secretValue{p: p}, name, usage)
+}
+
 func isZeroValue(f *flag.Flag, value string) bool {
 	typ := reflect.TypeOf(f.Value)
 	var z reflect.Value

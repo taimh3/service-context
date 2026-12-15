@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -190,5 +192,115 @@ func TestOutEnv(t *testing.T) {
 	sv.OutEnv(&buf)
 	if !strings.Contains(buf.String(), `#APP_A_VALUE="default"`) {
 		t.Fatalf("unexpected OutEnv output:\n%s", buf.String())
+	}
+}
+
+type secretComponent struct {
+	id     string
+	secret string
+}
+
+func (s *secretComponent) ID() string { return s.id }
+func (s *secretComponent) InitFlags(fs *flag.FlagSet) {
+	SecretVar(fs, &s.secret, s.id+"-secret", s.secret, "secret value")
+}
+func (s *secretComponent) Activate(context.Context, ServiceContext) error { return nil }
+func (s *secretComponent) Stop(context.Context) error                     { return nil }
+
+func TestSecretVarRedactedFromOutEnvAndUsage(t *testing.T) {
+	const val = "super-secret-value"
+	comp := &secretComponent{id: "jwt", secret: val}
+	sv := NewServiceContext(WithComponent(comp), WithEnvPrefix("APP_"))
+
+	var outEnv bytes.Buffer
+	sv.OutEnv(&outEnv)
+	if strings.Contains(outEnv.String(), val) {
+		t.Fatalf("OutEnv leaked secret:\n%s", outEnv.String())
+	}
+	if !strings.Contains(outEnv.String(), "#APP_JWT_SECRET=\n") {
+		t.Fatalf("expected empty secret line in OutEnv:\n%s", outEnv.String())
+	}
+
+	var usage bytes.Buffer
+	sv.FlagSet().SetOutput(&usage)
+	sv.FlagSet().Usage()
+	if strings.Contains(usage.String(), val) {
+		t.Fatalf("Usage leaked secret:\n%s", usage.String())
+	}
+
+	if err := sv.Load(context.Background()); err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	if comp.secret != val {
+		t.Fatalf("secret overwritten: got %q, want %q", comp.secret, val)
+	}
+}
+
+func TestLoadGuardsNilEmptyAndDoubleLoad(t *testing.T) {
+	if err := NewServiceContext(WithComponent(nil)).Load(context.Background()); err == nil {
+		t.Fatal("expected nil component error")
+	}
+	if err := NewServiceContext(WithComponent(&dummyComponent{id: ""})).Load(context.Background()); err == nil {
+		t.Fatal("expected empty id error")
+	}
+
+	sv := NewServiceContext(WithComponent(&dummyComponent{id: "a"}))
+	if err := sv.Load(context.Background()); err != nil {
+		t.Fatalf("first Load error: %v", err)
+	}
+	if err := sv.Load(context.Background()); !errors.Is(err, ErrAlreadyLoaded) {
+		t.Fatalf("second Load = %v, want ErrAlreadyLoaded", err)
+	}
+}
+
+type ctxCheckStopComp struct {
+	id         string
+	stopCtxErr error
+}
+
+func (c *ctxCheckStopComp) ID() string                                     { return c.id }
+func (c *ctxCheckStopComp) InitFlags(*flag.FlagSet)                        {}
+func (c *ctxCheckStopComp) Activate(context.Context, ServiceContext) error { return nil }
+func (c *ctxCheckStopComp) Stop(ctx context.Context) error {
+	c.stopCtxErr = ctx.Err()
+	return nil
+}
+
+func TestLoadRollbackUsesUncanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &ctxCheckStopComp{id: "a"}
+	b := &dummyComponent{id: "b", activateErr: errors.New("canceled")}
+	cancel()
+
+	sv := NewServiceContext(WithComponent(a), WithComponent(b))
+	if err := sv.Load(ctx); err == nil {
+		t.Fatal("expected activate error")
+	}
+	if a.stopCtxErr != nil {
+		t.Fatalf("rollback Stop received canceled ctx: %v", a.stopCtxErr)
+	}
+}
+
+func TestEnvFileDoesNotMutateProcessEnv(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, "test.env")
+	if err := os.WriteFile(envPath, []byte("APP_A_VALUE=from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	comp := &dummyComponent{id: "a"}
+	sv := NewServiceContext(
+		WithComponent(comp),
+		WithEnvPrefix("APP_"),
+		WithEnvFile(envPath),
+	)
+	if err := sv.Load(context.Background()); err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	if comp.value != "from-file" {
+		t.Fatalf("got %q, want from-file", comp.value)
+	}
+	if _, ok := os.LookupEnv("APP_A_VALUE"); ok {
+		t.Fatal("dotenv mutated process environment")
 	}
 }

@@ -81,6 +81,38 @@ func TestIssueAndParseToken(t *testing.T) {
 	}
 }
 
+type customClaims struct {
+	Role string `json:"role"`
+	jwt.RegisteredClaims
+}
+
+func TestIssueAndParseCustomClaims(t *testing.T) {
+	j := New("jwt", WithSecret(testSecret), WithIssuer("svc"))
+	ctx := context.Background()
+	now := time.Now().UTC()
+	in := customClaims{
+		Role: "admin",
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    "svc",
+			Subject:   "u1",
+			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(now),
+		},
+	}
+
+	tok, err := j.IssueClaims(ctx, in)
+	if err != nil {
+		t.Fatalf("IssueClaims error: %v", err)
+	}
+	var out customClaims
+	if err := j.ParseClaims(ctx, tok, &out); err != nil {
+		t.Fatalf("ParseClaims error: %v", err)
+	}
+	if out.Role != "admin" || out.Subject != "u1" {
+		t.Fatalf("unexpected custom claims: %+v", out)
+	}
+}
+
 func sign(t *testing.T, method jwt.SigningMethod, key any, claims jwt.RegisteredClaims) string {
 	t.Helper()
 	s, err := jwt.NewWithClaims(method, claims).SignedString(key)

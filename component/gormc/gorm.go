@@ -93,7 +93,7 @@ func (c *Component) ID() string { return c.id }
 
 func (c *Component) InitFlags(fs *flag.FlagSet) {
 	p := c.id + "-"
-	fs.StringVar(&c.dsn, p+"dsn", c.dsn, "Database DSN")
+	sctx.SecretVar(fs, &c.dsn, p+"dsn", c.dsn, "Database DSN")
 	fs.StringVar(&c.driver, p+"driver", c.driver, "Database driver: mysql | postgres | sqlite | mssql")
 	fs.IntVar(&c.maxOpenConns, p+"max-open-conns", c.maxOpenConns, "Maximum number of open connections")
 	fs.IntVar(&c.maxIdleConns, p+"max-idle-conns", c.maxIdleConns, "Maximum number of idle connections")
@@ -112,6 +112,10 @@ func (c *Component) Activate(ctx context.Context, _ sctx.ServiceContext) error {
 	dbType := getDBType(c.driver)
 	if dbType == GormDBTypeNotSupported {
 		return fmt.Errorf("gormc %s: unsupported driver %q", c.id, c.driver)
+	}
+
+	if err := validateLogLevel(c.logLevel); err != nil {
+		return fmt.Errorf("gormc %s: %w", c.id, err)
 	}
 
 	log := slog.With(slog.String("component", c.id))
@@ -164,9 +168,22 @@ func (c *Component) Stop(_ context.Context) error {
 	return err
 }
 
-// GetDB returns a new session of the root DB (safe for concurrent use).
+// GetDB returns a new session of the root DB (safe for concurrent use), or
+// nil before Activate / after Stop.
 func (c *Component) GetDB() *gorm.DB {
+	if c.db == nil {
+		return nil
+	}
 	return c.db.Session(&gorm.Session{NewDB: true})
+}
+
+func validateLogLevel(level string) error {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "info", "debug", "trace", "warn", "warning", "error", "silent":
+		return nil
+	default:
+		return fmt.Errorf("invalid log level %q (want info | debug | trace | warn | error | silent)", level)
+	}
 }
 
 func (c *Component) isDebug() bool {

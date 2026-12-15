@@ -68,10 +68,10 @@ func (c *Component) ID() string { return c.id }
 
 func (c *Component) InitFlags(fs *flag.FlagSet) {
 	p := c.id + "-"
-	fs.StringVar(&c.uri, p+"uri", c.uri, "MongoDB connection string")
+	sctx.SecretVar(fs, &c.uri, p+"uri", c.uri, "MongoDB connection string")
 	fs.StringVar(&c.database, p+"database", c.database, "Default database used by Database()/Collection(); falls back to -"+p+"auth-source")
 	fs.StringVar(&c.username, p+"username", c.username, "Username (empty = credentials from the URI or none)")
-	fs.StringVar(&c.password, p+"password", c.password, "Password")
+	sctx.SecretVar(fs, &c.password, p+"password", c.password, "Password")
 	fs.StringVar(&c.authMechanism, p+"auth-mechanism", c.authMechanism, "Auth mechanism, e.g. SCRAM-SHA-256, MONGODB-X509, MONGODB-AWS (empty = negotiate)")
 	fs.StringVar(&c.authSource, p+"auth-source", c.authSource, "Database holding the user credentials")
 	fs.Uint64Var(&c.minPoolSize, p+"min-pool-size", c.minPoolSize, "Minimum connection pool size")
@@ -115,7 +115,9 @@ func (c *Component) Activate(ctx context.Context, _ sctx.ServiceContext) error {
 	pingCtx, cancel := context.WithTimeout(ctx, c.serverSelectionTimeout)
 	defer cancel()
 	if err := client.Ping(pingCtx, nil); err != nil {
-		_ = client.Disconnect(context.Background())
+		disconnCtx, disconnCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer disconnCancel()
+		_ = client.Disconnect(disconnCtx)
 		return fmt.Errorf("mongodbc %s: ping: %w", c.id, err)
 	}
 
@@ -147,8 +149,21 @@ func (c *Component) DatabaseName() string {
 	return c.authSource
 }
 
-// Database returns the default database (see DatabaseName).
-func (c *Component) Database() *mongo.Database { return c.client.Database(c.DatabaseName()) }
+// Database returns the default database (see DatabaseName), or nil before
+// Activate / after Stop.
+func (c *Component) Database() *mongo.Database {
+	if c.client == nil {
+		return nil
+	}
+	return c.client.Database(c.DatabaseName())
+}
 
-// Collection returns a collection of the default database.
-func (c *Component) Collection(name string) *mongo.Collection { return c.Database().Collection(name) }
+// Collection returns a collection of the default database, or nil before
+// Activate / after Stop.
+func (c *Component) Collection(name string) *mongo.Collection {
+	db := c.Database()
+	if db == nil {
+		return nil
+	}
+	return db.Collection(name)
+}
