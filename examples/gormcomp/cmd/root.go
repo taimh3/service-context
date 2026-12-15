@@ -33,7 +33,7 @@ func newServiceCtx() sctx.ServiceContext {
 		sctx.WithComponent(slogc.NewSlogComponent()),
 		sctx.WithComponent(otelc.NewOtel("otel")),
 		sctx.WithComponent(ginc.NewGin("gin")),
-		sctx.WithComponent(gormc.NewGormDB("postgres", "postgres")),
+		sctx.WithComponent(gormc.New("postgres", gormc.WithDriver("postgres"))),
 	)
 }
 

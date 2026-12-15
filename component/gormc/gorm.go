@@ -1,19 +1,22 @@
+// Package gormc provides a GORM component (mysql, postgres, sqlite, mssql).
 package gormc
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/pkg/errors"
-	sctx "github.com/taimaifika/service-context/v2"
-	"github.com/taimaifika/service-context/v2/component/gormc/dialets"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/plugin/opentelemetry/tracing"
+
+	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/gormc/dialets"
 )
 
 type GormDBType int
@@ -26,184 +29,160 @@ const (
 	GormDBTypeNotSupported
 )
 
-type GormOpt struct {
-	dsn                   string
-	dbType                string
-	maxOpenConnections    int
-	maxIdleConnections    int
-	maxConnectionIdleTime int
-	logLevel              string
+type config struct {
+	dsn             string
+	driver          string
+	maxOpenConns    int
+	maxIdleConns    int
+	connMaxIdleTime time.Duration
+	connMaxLifetime time.Duration
+	logLevel        string
+	pingTimeout     time.Duration
 
-	isKeepDefaultTransaction bool
-	isPrepareStmt            bool
+	skipDefaultTransaction bool
+	prepareStmt            bool
 
-	// Plugin
 	// OpenTelemetry tracing plugin
-	isPluginOpenTelemetry          bool
-	isPluginOpenTelemetryMetrics   bool
-	isPluginOpenTelemetryQueryVars bool
+	otel          bool
+	otelMetrics   bool
+	otelQueryVars bool
 }
 
-type gormDB struct {
-	id     string
-	prefix string
-	db     *gorm.DB
-	*GormOpt
+// Component is a GORM database component. Flags are prefixed with its ID,
+// e.g. for ID "db": -db-dsn, -db-driver, -db-max-open-conns ...
+type Component struct {
+	id string
+	config
+	db    *gorm.DB
+	sqlDB *sql.DB
 }
 
-func NewGormDB(id, prefix string) *gormDB {
-	return &gormDB{
-		GormOpt: new(GormOpt),
-		id:      id,
-		prefix:  strings.TrimSpace(prefix),
+type Option func(*Component)
+
+func WithDSN(dsn string) Option        { return func(c *Component) { c.dsn = dsn } }
+func WithDriver(driver string) Option  { return func(c *Component) { c.driver = driver } }
+func WithMaxOpenConns(n int) Option    { return func(c *Component) { c.maxOpenConns = n } }
+func WithMaxIdleConns(n int) Option    { return func(c *Component) { c.maxIdleConns = n } }
+func WithLogLevel(level string) Option { return func(c *Component) { c.logLevel = level } }
+func WithOpenTelemetry(enable bool) Option {
+	return func(c *Component) { c.otel = enable }
+}
+
+// New creates the component. Options set the defaults of the flags, so flags
+// and environment variables still override them.
+func New(id string, opts ...Option) *Component {
+	c := &Component{
+		id: id,
+		config: config{
+			driver:          "mysql",
+			maxOpenConns:    30,
+			maxIdleConns:    10,
+			connMaxIdleTime: time.Hour,
+			logLevel:        "info",
+			pingTimeout:     5 * time.Second,
+			otelMetrics:     true,
+		},
 	}
-}
-
-func (gdb *gormDB) ID() string {
-	return gdb.id
-}
-
-func (gdb *gormDB) InitFlags(fs *flag.FlagSet) {
-	prefix := gdb.prefix
-	if gdb.prefix != "" {
-		prefix += "-"
+	for _, opt := range opts {
+		opt(c)
 	}
-
-	fs.StringVar(
-		&gdb.dsn,
-		fmt.Sprintf("%sdb-dsn", prefix),
-		"",
-		"Database dsn",
-	)
-
-	fs.StringVar(
-		&gdb.dbType,
-		fmt.Sprintf("%sdb-driver", prefix),
-		"mysql",
-		"Database driver (mysql, postgres, sqlite, mssql) - Default mysql",
-	)
-
-	fs.IntVar(
-		&gdb.maxOpenConnections,
-		fmt.Sprintf("%sdb-max-conn", prefix),
-		30,
-		"maximum number of open connections to the database - Default 30",
-	)
-
-	fs.IntVar(
-		&gdb.maxIdleConnections,
-		fmt.Sprintf("%sdb-max-ide-conn", prefix),
-		10,
-		"maximum number of database connections in the idle - Default 10",
-	)
-
-	fs.IntVar(
-		&gdb.maxConnectionIdleTime,
-		fmt.Sprintf("%sdb-max-conn-ide-time", prefix),
-		3600,
-		"maximum amount of time a connection may be idle in seconds - Default 3600",
-	)
-
-	fs.StringVar(
-		&gdb.logLevel,
-		fmt.Sprintf("%sdb-log-level", prefix),
-		"info",
-		"Log level info | debug | trace - Default info ; debug and trace will log all SQL queries",
-	)
-
-	fs.BoolVar(
-		&gdb.isKeepDefaultTransaction,
-		fmt.Sprintf("%sdb-keep-default-transaction", prefix),
-		false,
-		"Keep default transaction - Default false",
-	)
-
-	fs.BoolVar(
-		&gdb.isPrepareStmt,
-		fmt.Sprintf("%sdb-prepare-stmt", prefix),
-		false,
-		"Use prepared statement - Default false",
-	)
-
-	fs.BoolVar(
-		&gdb.isPluginOpenTelemetry,
-		fmt.Sprintf("%sdb-plugin-open-telemetry", prefix),
-		false,
-		"Enable OpenTelemetry tracing plugin - Default false",
-	)
-
-	fs.BoolVar(
-		&gdb.isPluginOpenTelemetryMetrics,
-		fmt.Sprintf("%sdb-plugin-open-telemetry-metrics", prefix),
-		true,
-		"Enable OpenTelemetry metrics plugin - Default true",
-	)
-
-	fs.BoolVar(
-		&gdb.isPluginOpenTelemetryQueryVars,
-		fmt.Sprintf("%sdb-plugin-open-telemetry-query-vars", prefix),
-		false,
-		"Include SQL query variables (may contain user data) in db.statement span attributes - Default false",
-	)
+	return c
 }
 
-func (gdb *gormDB) Activate(_ context.Context, _ sctx.ServiceContext) error {
-	dbType := getDBType(gdb.dbType)
+func (c *Component) ID() string { return c.id }
+
+func (c *Component) InitFlags(fs *flag.FlagSet) {
+	p := c.id + "-"
+	fs.StringVar(&c.dsn, p+"dsn", c.dsn, "Database DSN")
+	fs.StringVar(&c.driver, p+"driver", c.driver, "Database driver: mysql | postgres | sqlite | mssql")
+	fs.IntVar(&c.maxOpenConns, p+"max-open-conns", c.maxOpenConns, "Maximum number of open connections")
+	fs.IntVar(&c.maxIdleConns, p+"max-idle-conns", c.maxIdleConns, "Maximum number of idle connections")
+	fs.DurationVar(&c.connMaxIdleTime, p+"conn-max-idle-time", c.connMaxIdleTime, "Maximum time a connection may be idle (0 = no limit)")
+	fs.DurationVar(&c.connMaxLifetime, p+"conn-max-lifetime", c.connMaxLifetime, "Maximum time a connection may be reused (0 = no limit)")
+	fs.DurationVar(&c.pingTimeout, p+"ping-timeout", c.pingTimeout, "Timeout of the connectivity check in Activate")
+	fs.StringVar(&c.logLevel, p+"log-level", c.logLevel, "Log level: info | debug | trace (debug and trace log every SQL query)")
+	fs.BoolVar(&c.skipDefaultTransaction, p+"skip-default-transaction", c.skipDefaultTransaction, "Skip the transaction GORM wraps around single create/update/delete")
+	fs.BoolVar(&c.prepareStmt, p+"prepare-stmt", c.prepareStmt, "Cache prepared statements")
+	fs.BoolVar(&c.otel, p+"otel", c.otel, "Enable the OpenTelemetry tracing plugin")
+	fs.BoolVar(&c.otelMetrics, p+"otel-metrics", c.otelMetrics, "Enable OpenTelemetry connection-pool metrics (with -"+p+"otel)")
+	fs.BoolVar(&c.otelQueryVars, p+"otel-query-vars", c.otelQueryVars, "Include SQL query variables (may contain user data) in span attributes")
+}
+
+func (c *Component) Activate(ctx context.Context, _ sctx.ServiceContext) error {
+	dbType := getDBType(c.driver)
 	if dbType == GormDBTypeNotSupported {
-		return errors.WithStack(errors.New("Database type not supported."))
+		return fmt.Errorf("gormc %s: unsupported driver %q", c.id, c.driver)
 	}
 
-	slog.Info("Connecting to database...")
+	log := slog.With(slog.String("component", c.id))
+	log.Info("Connecting to database", slog.String("driver", c.driver))
 
-	var err error
-	gdb.db, err = gdb.getDBConn(dbType)
-
+	db, err := c.open(dbType)
 	if err != nil {
-		slog.Error("Cannot connect to database", "error", err.Error())
-		return err
+		return fmt.Errorf("gormc %s: open: %w", c.id, err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("gormc %s: %w", c.id, err)
+	}
+	// Pool settings live on the shared *sql.DB, so they are applied once here
+	// and hold for every session returned by GetDB, whatever the log level.
+	sqlDB.SetMaxOpenConns(c.maxOpenConns)
+	sqlDB.SetMaxIdleConns(c.maxIdleConns)
+	sqlDB.SetConnMaxIdleTime(c.connMaxIdleTime)
+	sqlDB.SetConnMaxLifetime(c.connMaxLifetime)
+
+	pingCtx, cancel := context.WithTimeout(ctx, c.pingTimeout)
+	defer cancel()
+	if err := sqlDB.PingContext(pingCtx); err != nil {
+		_ = sqlDB.Close()
+		return fmt.Errorf("gormc %s: ping: %w", c.id, err)
 	}
 
-	// Register the tracing plugin once on the root DB; sessions created by
-	// GetDB share its callbacks.
-	if gdb.isPluginOpenTelemetry {
-		if err := gdb.db.Use(tracing.NewPlugin(gdb.tracingOptions()...)); err != nil {
-			return errors.WithStack(err)
+	// Register the tracing plugin once on the root DB; sessions share its callbacks.
+	if c.otel {
+		if err := db.Use(tracing.NewPlugin(c.tracingOptions()...)); err != nil {
+			_ = sqlDB.Close()
+			return fmt.Errorf("gormc %s: tracing plugin: %w", c.id, err)
 		}
 	}
 
+	if c.isDebug() {
+		db = db.Debug()
+	}
+	c.db, c.sqlDB = db, sqlDB
+	log.Info("Connected to database")
 	return nil
 }
 
-func (gdb *gormDB) tracingOptions() []tracing.Option {
-	opts := []tracing.Option{}
-	if !gdb.isPluginOpenTelemetryMetrics {
+func (c *Component) Stop(_ context.Context) error {
+	if c.sqlDB == nil {
+		return nil
+	}
+	err := c.sqlDB.Close()
+	c.db, c.sqlDB = nil, nil
+	return err
+}
+
+// GetDB returns a new session of the root DB (safe for concurrent use).
+func (c *Component) GetDB() *gorm.DB {
+	return c.db.Session(&gorm.Session{NewDB: true})
+}
+
+func (c *Component) isDebug() bool {
+	l := strings.ToLower(c.logLevel)
+	return l == "debug" || l == "trace"
+}
+
+func (c *Component) tracingOptions() []tracing.Option {
+	var opts []tracing.Option
+	if !c.otelMetrics {
 		opts = append(opts, tracing.WithoutMetrics())
 	}
-	if !gdb.isPluginOpenTelemetryQueryVars {
+	if !c.otelQueryVars {
 		opts = append(opts, tracing.WithoutQueryVariables())
 	}
 	return opts
-}
-
-func (gdb *gormDB) Stop(_ context.Context) error {
-	return nil
-}
-
-func (gdb *gormDB) GetDB() *gorm.DB {
-	var newSessionDB *gorm.DB
-	if gdb.logLevel == "debug" || gdb.logLevel == "trace" {
-		newSessionDB = gdb.db.Session(&gorm.Session{NewDB: true}).Debug()
-	} else {
-		newSessionDB = gdb.db.Session(&gorm.Session{NewDB: true, Logger: gdb.db.Logger.LogMode(logger.Silent)})
-
-		if db, err := newSessionDB.DB(); err == nil {
-			db.SetMaxOpenConns(gdb.maxOpenConnections)
-			db.SetMaxIdleConns(gdb.maxIdleConnections)
-			db.SetConnMaxIdleTime(time.Second * time.Duration(gdb.maxConnectionIdleTime))
-		}
-	}
-
-	return newSessionDB
 }
 
 func getDBType(dbType string) GormDBType {
@@ -217,26 +196,27 @@ func getDBType(dbType string) GormDBType {
 	case "mssql":
 		return GormDBTypeMSSQL
 	}
-
 	return GormDBTypeNotSupported
 }
 
-func (gdb *gormDB) getDBConn(t GormDBType) (dbConn *gorm.DB, err error) {
-	// GORM config
-	gormConfig := &gorm.Config{
-		SkipDefaultTransaction: gdb.isKeepDefaultTransaction,
-		PrepareStmt:            gdb.isPrepareStmt,
+func (c *Component) open(t GormDBType) (*gorm.DB, error) {
+	cfg := &gorm.Config{
+		SkipDefaultTransaction: c.skipDefaultTransaction,
+		PrepareStmt:            c.prepareStmt,
 	}
-	switch t {
-	case GormDBTypeMySQL:
-		return dialets.MySqlDB(gdb.dsn, gormConfig)
-	case GormDBTypePostgres:
-		return dialets.PostgresDB(gdb.dsn, gormConfig)
-	case GormDBTypeSQLite:
-		return dialets.SQLiteDB(gdb.dsn, gormConfig)
-	case GormDBTypeMSSQL:
-		return dialets.MSSqlDB(gdb.dsn, gormConfig)
+	if !c.isDebug() {
+		cfg.Logger = logger.Default.LogMode(logger.Silent)
 	}
 
-	return nil, nil
+	switch t {
+	case GormDBTypeMySQL:
+		return dialets.MySqlDB(c.dsn, cfg)
+	case GormDBTypePostgres:
+		return dialets.PostgresDB(c.dsn, cfg)
+	case GormDBTypeSQLite:
+		return dialets.SQLiteDB(c.dsn, cfg)
+	case GormDBTypeMSSQL:
+		return dialets.MSSqlDB(c.dsn, cfg)
+	}
+	return nil, errors.New("unsupported driver")
 }
