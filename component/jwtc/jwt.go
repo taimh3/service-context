@@ -1,112 +1,136 @@
+// Package jwtc issues and verifies HS256 JWTs.
 package jwtc
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pkg/errors"
+
 	sctx "github.com/taimaifika/service-context/v2"
 )
 
 const (
-	defaultSecret               = "very-important-please-change-it!" // in 32 bytes
-	defaultExpireTokenInSeconds = 60 * 60 * 24 * 7                   // 7d
+	minSecretLen  = 32
+	minExpiry     = time.Minute
+	defaultExpiry = 7 * 24 * time.Hour
 )
 
 var (
-	ErrSecretKeyNotValid     = errors.New("secret key must be in 32 bytes")
-	ErrTokenLifeTimeTooShort = errors.New("token life time too short")
+	ErrSecretKeyNotValid     = errors.New("jwtc: secret key must be at least 32 bytes")
+	ErrTokenLifeTimeTooShort = errors.New("jwtc: token lifetime must be longer than 1m")
+	ErrInvalidToken          = errors.New("jwtc: invalid token")
 )
 
-type jwtx struct {
-	id                   string
-	secret               string
-	expireTokenInSeconds int
+type config struct {
+	secret   string
+	expiry   time.Duration
+	issuer   string
+	audience string
+	leeway   time.Duration
 }
 
-func NewJWT(id string) *jwtx {
-	return &jwtx{id: id}
+// Component issues and parses HS256 tokens. Flags for ID "jwt":
+// -jwt-secret (required, >= 32 bytes), -jwt-expiry, -jwt-issuer,
+// -jwt-audience, -jwt-leeway.
+type Component struct {
+	id string
+	config
 }
 
-func (j *jwtx) ID() string {
-	return j.id
-}
+type Option func(*Component)
 
-func (j *jwtx) InitFlags(fs *flag.FlagSet) {
-	fs.StringVar(
-		&j.secret,
-		"jwt-secret",
-		defaultSecret,
-		"Secret key to sign JWT",
-	)
+func WithSecret(secret string) Option     { return func(c *Component) { c.secret = secret } }
+func WithExpiry(d time.Duration) Option   { return func(c *Component) { c.expiry = d } }
+func WithIssuer(issuer string) Option     { return func(c *Component) { c.issuer = issuer } }
+func WithAudience(audience string) Option { return func(c *Component) { c.audience = audience } }
+func WithLeeway(d time.Duration) Option   { return func(c *Component) { c.leeway = d } }
 
-	fs.IntVar(
-		&j.expireTokenInSeconds,
-		"jwt-exp-secs",
-		defaultExpireTokenInSeconds,
-		"Number of seconds token will expired",
-	)
-}
-
-func (j *jwtx) Activate(_ context.Context, _ sctx.ServiceContext) error {
-	if len(j.secret) < 32 {
-		return errors.WithStack(ErrSecretKeyNotValid)
+// New creates the component. There is no default secret: Activate fails
+// until one of at least 32 bytes is configured.
+func New(id string, opts ...Option) *Component {
+	c := &Component{id: id, config: config{expiry: defaultExpiry}}
+	for _, opt := range opts {
+		opt(c)
 	}
+	return c
+}
 
-	if j.expireTokenInSeconds <= 60 {
-		return errors.WithStack(ErrTokenLifeTimeTooShort)
+func (c *Component) ID() string { return c.id }
+
+func (c *Component) InitFlags(fs *flag.FlagSet) {
+	p := c.id + "-"
+	fs.StringVar(&c.secret, p+"secret", c.secret, "HMAC secret used to sign tokens (required, at least 32 bytes)")
+	fs.DurationVar(&c.expiry, p+"expiry", c.expiry, "Token lifetime, e.g. 168h")
+	fs.StringVar(&c.issuer, p+"issuer", c.issuer, "Issuer (iss) set on issued tokens and required on parsed tokens; empty to disable")
+	fs.StringVar(&c.audience, p+"audience", c.audience, "Audience (aud) set on issued tokens and required on parsed tokens; empty to disable")
+	fs.DurationVar(&c.leeway, p+"leeway", c.leeway, "Clock skew allowed when validating exp/nbf/iat")
+}
+
+func (c *Component) Activate(_ context.Context, _ sctx.ServiceContext) error {
+	if len(c.secret) < minSecretLen {
+		return fmt.Errorf("%w (component %s, flag -%s-secret)", ErrSecretKeyNotValid, c.id, c.id)
 	}
-
+	if c.expiry <= minExpiry {
+		return ErrTokenLifeTimeTooShort
+	}
 	return nil
 }
 
-func (j *jwtx) Stop(_ context.Context) error {
-	return nil
-}
+func (c *Component) Stop(_ context.Context) error { return nil }
 
-func (j *jwtx) IssueToken(ctx context.Context, id, sub string) (token string, expSecs int, err error) {
+// IssueToken signs a token with jti=id and sub=sub. It returns the token and
+// its lifetime in seconds.
+func (c *Component) IssueToken(_ context.Context, id, sub string) (token string, expSecs int, err error) {
 	now := time.Now().UTC()
 
 	claims := jwt.RegisteredClaims{
+		Issuer:    c.issuer,
 		Subject:   sub,
-		ExpiresAt: jwt.NewNumericDate(now.Add(time.Second * time.Duration(j.expireTokenInSeconds))),
+		ExpiresAt: jwt.NewNumericDate(now.Add(c.expiry)),
 		NotBefore: jwt.NewNumericDate(now),
 		IssuedAt:  jwt.NewNumericDate(now),
 		ID:        id,
 	}
-
-	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-
-	tokenSignedStr, err := t.SignedString([]byte(j.secret))
-
-	if err != nil {
-		return "", 0, errors.WithStack(err)
+	if c.audience != "" {
+		claims.Audience = jwt.ClaimStrings{c.audience}
 	}
 
-	return tokenSignedStr, j.expireTokenInSeconds, nil
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(c.secret))
+	if err != nil {
+		return "", 0, fmt.Errorf("jwtc: sign token: %w", err)
+	}
+	return signed, int(c.expiry / time.Second), nil
 }
 
-func (j *jwtx) ParseToken(ctx context.Context, tokenString string) (claims *jwt.RegisteredClaims, err error) {
-	var rc jwt.RegisteredClaims
+// ParseToken verifies the signature (HS256 only), exp/nbf/iat and, when
+// configured, iss and aud.
+func (c *Component) ParseToken(_ context.Context, tokenString string) (*jwt.RegisteredClaims, error) {
+	opts := []jwt.ParserOption{
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithLeeway(c.leeway),
+	}
+	if c.issuer != "" {
+		opts = append(opts, jwt.WithIssuer(c.issuer))
+	}
+	if c.audience != "" {
+		opts = append(opts, jwt.WithAudience(c.audience))
+	}
 
-	token, err := jwt.ParseWithClaims(tokenString, &rc, func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-		}
-
-		return []byte(j.secret), nil
-	})
-
+	var claims jwt.RegisteredClaims
+	token, err := jwt.ParseWithClaims(tokenString, &claims, func(*jwt.Token) (any, error) {
+		return []byte(c.secret), nil
+	}, opts...)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
-
-	if token == nil || !token.Valid {
-		return nil, errors.New("invalid token")
+	if !token.Valid {
+		return nil, ErrInvalidToken
 	}
-
-	return &rc, nil
+	return &claims, nil
 }
