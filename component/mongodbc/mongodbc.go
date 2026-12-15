@@ -1,8 +1,10 @@
+// Package mongodbc provides a MongoDB client component.
 package mongodbc
 
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -14,151 +16,139 @@ import (
 )
 
 type config struct {
-	url                    string
+	uri                    string
 	username               string
 	password               string
 	authMechanism          string
 	authSource             string
+	database               string
 	maxPoolSize            uint64
 	minPoolSize            uint64
 	timeout                time.Duration
-	connectionTimeout      time.Duration
-	ServerSelectionTimeout time.Duration
+	connectTimeout         time.Duration
+	serverSelectionTimeout time.Duration
 
-	// OTEL
-	isOpenTelemetry            bool // enable OpenTelemetry instrumentation for MongoDB
-	isCommandAttributeDisabled bool // disable command attribute injection
+	otel                bool
+	otelCaptureCommands bool
 }
 
-type mongoDbComponent struct {
+// Component owns a *mongo.Client. Flags for ID "mongodb": -mongodb-uri,
+// -mongodb-database, -mongodb-username, ...
+type Component struct {
 	id string
-
-	*config
-
-	mongoClient *mongo.Client
+	config
+	client *mongo.Client
 }
 
-func NewMongoDbComponent(id string) *mongoDbComponent {
-	return &mongoDbComponent{
-		id:     id,
-		config: new(config),
+type Option func(*Component)
+
+func WithURI(uri string) Option            { return func(c *Component) { c.uri = uri } }
+func WithDatabase(name string) Option      { return func(c *Component) { c.database = name } }
+func WithOpenTelemetry(enable bool) Option { return func(c *Component) { c.otel = enable } }
+
+func New(id string, opts ...Option) *Component {
+	c := &Component{
+		id: id,
+		config: config{
+			uri:                    "mongodb://localhost:27017",
+			minPoolSize:            0,
+			maxPoolSize:            100,
+			timeout:                10 * time.Second,
+			connectTimeout:         30 * time.Second,
+			serverSelectionTimeout: 30 * time.Second,
+		},
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
-// GetMongoClient returns the mongo client
-func (m *mongoDbComponent) GetMongoClient() *mongo.Client {
-	return m.mongoClient
+func (c *Component) ID() string { return c.id }
+
+func (c *Component) InitFlags(fs *flag.FlagSet) {
+	p := c.id + "-"
+	fs.StringVar(&c.uri, p+"uri", c.uri, "MongoDB connection string")
+	fs.StringVar(&c.database, p+"database", c.database, "Default database used by Database()/Collection(); falls back to -"+p+"auth-source")
+	fs.StringVar(&c.username, p+"username", c.username, "Username (empty = credentials from the URI or none)")
+	fs.StringVar(&c.password, p+"password", c.password, "Password")
+	fs.StringVar(&c.authMechanism, p+"auth-mechanism", c.authMechanism, "Auth mechanism, e.g. SCRAM-SHA-256, MONGODB-X509, MONGODB-AWS (empty = negotiate)")
+	fs.StringVar(&c.authSource, p+"auth-source", c.authSource, "Database holding the user credentials")
+	fs.Uint64Var(&c.minPoolSize, p+"min-pool-size", c.minPoolSize, "Minimum connection pool size")
+	fs.Uint64Var(&c.maxPoolSize, p+"max-pool-size", c.maxPoolSize, "Maximum connection pool size")
+	fs.DurationVar(&c.timeout, p+"timeout", c.timeout, "Default operation timeout (client-side CSOT)")
+	fs.DurationVar(&c.connectTimeout, p+"connect-timeout", c.connectTimeout, "Timeout to establish a connection")
+	fs.DurationVar(&c.serverSelectionTimeout, p+"server-selection-timeout", c.serverSelectionTimeout, "Timeout to select a server; also bounds the ping in Activate")
+	fs.BoolVar(&c.otel, p+"otel", c.otel, "Enable OpenTelemetry instrumentation")
+	fs.BoolVar(&c.otelCaptureCommands, p+"otel-capture-commands", c.otelCaptureCommands, "Record full commands (may contain user data) on spans")
 }
 
-// GetMongoClientWithName returns the mongo client with the given name in config
-func (m *mongoDbComponent) GetDatabase() *mongo.Database {
-	return m.mongoClient.Database(m.config.authSource)
-}
+func (c *Component) Activate(ctx context.Context, _ sctx.ServiceContext) error {
+	opts := options.Client().
+		ApplyURI(c.uri).
+		SetMinPoolSize(c.minPoolSize).
+		SetMaxPoolSize(c.maxPoolSize).
+		SetTimeout(c.timeout).
+		SetConnectTimeout(c.connectTimeout).
+		SetServerSelectionTimeout(c.serverSelectionTimeout)
 
-// GetCollection returns the mongo client with the given collection name
-func (m *mongoDbComponent) GetCollection(collectionName string) *mongo.Collection {
-	return m.mongoClient.Database(m.config.authSource).Collection(collectionName)
-}
-
-// GetDatabaseName returns the mongo client with the given name in config
-func (m *mongoDbComponent) GetDatabaseName() string {
-	return m.config.authSource
-}
-
-// GetDatabaseWithName returns the mongo client with the given name
-func (m *mongoDbComponent) GetDatabaseWithName(dbName string) *mongo.Database {
-	return m.mongoClient.Database(dbName)
-}
-
-// GetCollection returns the mongo client with the given name
-func (m *mongoDbComponent) GetCollectionWithDatabase(dbName, collectionName string) *mongo.Collection {
-	return m.mongoClient.Database(dbName).Collection(collectionName)
-}
-
-func (m *mongoDbComponent) ID() string {
-	return m.id
-}
-
-func (m *mongoDbComponent) InitFlags(fs *flag.FlagSet) {
-	fs.StringVar(&m.url, m.id+"-url", "mongodb://localhost:27017", "mongodb urls. default: mongodb://localhost:27017")
-
-	fs.StringVar(&m.username, m.id+"-username", "", "mongodb username. default: ''")
-	fs.StringVar(&m.password, m.id+"-password", "", "mongodb password. default: ''")
-	fs.StringVar(&m.authMechanism, m.id+"-auth-mechanism", "SCRAM-SHA-256", "AuthMechanism supported values include SCRAM-SHA-256, SCRAM-SHA-1, MONGODB-CR, PLAIN, GSSAPI, MONGODB-X509, and MONGODB-AWS. default: 'SCRAM-SHA-256'")
-	fs.StringVar(&m.authSource, m.id+"-auth-source", "", "AuthSource. default: ''")
-
-	fs.Uint64Var(&m.minPoolSize, m.id+"-min-pool-size", 10, "mongodb min pool size. default: 10")
-	fs.Uint64Var(&m.maxPoolSize, m.id+"-max-pool-size", 100, "mongodb max pool size. default: 100")
-
-	fs.DurationVar(&m.timeout, m.id+"-timeout", 10*time.Second, "mongodb timeout. default: 10s")
-	fs.DurationVar(&m.connectionTimeout, m.id+"-connection-timeout", 30*time.Second, "mongodb connection timeout. default: 30s")
-	fs.DurationVar(&m.ServerSelectionTimeout, m.id+"-server-selection-timeout", 30*time.Second, "mongodb server selection timeout. default: 30s")
-
-	// OTEL
-	fs.BoolVar(&m.isOpenTelemetry, m.id+"-otel", false, "enable OpenTelemetry instrumentation for MongoDB. default: false")
-	fs.BoolVar(&m.isCommandAttributeDisabled, m.id+"-otel-command-attribute-disabled", true, "disable command attribute injection. default: true")
-}
-
-func (m *mongoDbComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
-	// create mongo client
-	opts := options.Client()
-	// set url
-	opts.ApplyURI(m.url)
-
-	// set min pool size
-	opts.SetMinPoolSize(m.minPoolSize)
-
-	// set max pool size
-	opts.SetMaxPoolSize(m.maxPoolSize)
-
-	// set timeout
-	opts.SetTimeout(m.timeout)
-
-	// set connection timeout
-	opts.SetConnectTimeout(m.connectionTimeout)
-
-	// set ConnectTimeout
-	opts.SetServerSelectionTimeout(m.ServerSelectionTimeout)
-
-	// set auth database
-	if m.username != "" && m.password != "" {
+	if c.username != "" {
 		opts.SetAuth(options.Credential{
-			Username:      m.username,
-			Password:      m.password,
-			AuthMechanism: m.authMechanism,
-			AuthSource:    m.authSource,
+			Username:      c.username,
+			Password:      c.password,
+			AuthMechanism: c.authMechanism,
+			AuthSource:    c.authSource,
 		})
 	}
-
-	// OpenTelemetry instrumentation
-	// Just ensure the OpenTelemetry SDK is initialized in your application.
-	if m.isOpenTelemetry {
-		// Set OpenTelemetry options
-		opts.Monitor = otelmongo.NewMonitor(
-			otelmongo.WithCommandAttributeDisabled(m.isCommandAttributeDisabled),
-		)
+	if c.otel {
+		opts.Monitor = otelmongo.NewMonitor(otelmongo.WithCommandAttributeDisabled(!c.otelCaptureCommands))
 	}
 
-	slog.Info("Connecting to mongo db ...")
+	log := slog.With(slog.String("component", c.id))
+	log.Info("Connecting to MongoDB")
 
 	client, err := mongo.Connect(opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("mongodbc %s: connect: %w", c.id, err)
 	}
 
-	// health check
-	err = client.Ping(context.Background(), nil)
+	pingCtx, cancel := context.WithTimeout(ctx, c.serverSelectionTimeout)
+	defer cancel()
+	if err := client.Ping(pingCtx, nil); err != nil {
+		_ = client.Disconnect(context.Background())
+		return fmt.Errorf("mongodbc %s: ping: %w", c.id, err)
+	}
+
+	c.client = client
+	log.Info("Connected to MongoDB")
+	return nil
+}
+
+func (c *Component) Stop(ctx context.Context) error {
+	if c.client == nil {
+		return nil
+	}
+	err := c.client.Disconnect(ctx)
+	c.client = nil
 	if err != nil {
-		return err
+		return fmt.Errorf("mongodbc %s: disconnect: %w", c.id, err)
 	}
-
-	m.mongoClient = client
-
-	slog.Info("Connect to mongo db success !!!")
-
 	return nil
 }
 
-func (m *mongoDbComponent) Stop(_ context.Context) error {
-	return nil
+// Client returns the underlying client (nil before Activate).
+func (c *Component) Client() *mongo.Client { return c.client }
+
+// DatabaseName returns -<id>-database, or -<id>-auth-source when unset.
+func (c *Component) DatabaseName() string {
+	if c.database != "" {
+		return c.database
+	}
+	return c.authSource
 }
+
+// Database returns the default database (see DatabaseName).
+func (c *Component) Database() *mongo.Database { return c.client.Database(c.DatabaseName()) }
+
+// Collection returns a collection of the default database.
+func (c *Component) Collection(name string) *mongo.Collection { return c.Database().Collection(name) }

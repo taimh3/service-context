@@ -31,7 +31,7 @@ func newServiceCtx() sctx.ServiceContext {
 		sctx.WithComponent(slogc.NewSlogComponent()),
 		sctx.WithComponent(otelc.NewOtel(common.KeyCompOtel)),
 		sctx.WithComponent(ginc.NewGin(common.KeyCompGin)),
-		sctx.WithComponent(scylladbc.NewScyllaDbComponent(common.KeyCompScylla)),
+		sctx.WithComponent(scylladbc.New(common.KeyCompScylla)),
 
 		sctx.WithComponent(NewConfig()),
 	)

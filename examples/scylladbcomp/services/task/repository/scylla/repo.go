@@ -6,18 +6,12 @@ import (
 )
 
 type scyllaRepo struct {
-	cluster           *gocql.ClusterConfig // ScyllaDB cluster configuration
-	session           *gocql.Session       // ScyllaDB session
-	sessionWithGocqlX *gocqlx.Session      // ScyllaDB session with gocqlx
+	session           *gocql.Session  // shared ScyllaDB session (owned by the component)
+	sessionWithGocqlX *gocqlx.Session // same session wrapped by gocqlx
 }
 
-func NewScyllaRepo(
-	cluster *gocql.ClusterConfig,
-	session *gocql.Session,
-	sessionWithGocqlX *gocqlx.Session,
-) *scyllaRepo {
+func NewScyllaRepo(session *gocql.Session, sessionWithGocqlX *gocqlx.Session) *scyllaRepo {
 	return &scyllaRepo{
-		cluster:           cluster,
 		session:           session,
 		sessionWithGocqlX: sessionWithGocqlX,
 	}

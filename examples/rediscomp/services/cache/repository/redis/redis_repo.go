@@ -12,10 +12,10 @@ import (
 )
 
 type redisRepo struct {
-	client *redis.ClusterClient
+	client redis.UniversalClient
 }
 
-func NewRedisRepo(client *redis.ClusterClient) *redisRepo {
+func NewRedisRepo(client redis.UniversalClient) *redisRepo {
 	return &redisRepo{client: client}
 }
 
