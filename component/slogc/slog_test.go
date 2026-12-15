@@ -122,3 +122,27 @@ func TestTraceHandlerAddsTraceAndRespectsLevel(t *testing.T) {
 		t.Fatalf("unexpected record: %v", rec)
 	}
 }
+
+func TestActivateAddSource(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	for _, addSource := range []bool{false, true} {
+		var buf bytes.Buffer
+		comp := NewSlogComponent()
+		comp.out = &buf
+		comp.logLevel, comp.logFormat, comp.addSource = "info", "json", addSource
+		if err := comp.Activate(nil); err != nil {
+			t.Fatalf("Activate error: %v", err)
+		}
+		slog.Info("hello")
+
+		var rec map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+			t.Fatalf("invalid JSON log %q: %v", buf.String(), err)
+		}
+		if _, ok := rec[slog.SourceKey]; ok != addSource {
+			t.Fatalf("addSource=%v: source key present=%v in %s", addSource, ok, buf.String())
+		}
+	}
+}

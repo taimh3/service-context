@@ -17,6 +17,7 @@ import (
 type config struct {
 	logLevel  string
 	logFormat string
+	addSource bool
 }
 
 type slogComponent struct {
@@ -79,6 +80,7 @@ func (s *slogComponent) ID() string {
 func (s *slogComponent) InitFlags() {
 	flag.StringVar(&s.logLevel, s.id+"-log-level", "debug", "Log level: debug | info | warn | error . Default: debug")
 	flag.StringVar(&s.logFormat, s.id+"-log-format", "text", "Log format: json | text . Default: text")
+	flag.BoolVar(&s.addSource, s.id+"-log-source", false, "Add source file:line to every log record. Default: false")
 }
 
 // Activate installs the logger as slog default.
@@ -95,6 +97,7 @@ func (s *slogComponent) Activate(_ sctx.ServiceContext) error {
 	}
 
 	s.opts.Level = level
+	s.opts.AddSource = s.addSource
 	s.SetLogFormat(format)
 
 	slog.SetDefault(slog.New(s.handler))
