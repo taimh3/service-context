@@ -1,159 +1,151 @@
+// Package scylladbc provides a ScyllaDB/Cassandra session component.
 package scylladbc
 
 import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/gocql/gocql"
 	"github.com/scylladb/gocqlx/v3"
+
 	sctx "github.com/taimaifika/service-context/v2"
 )
 
 type config struct {
-	// ScyllaDB configuration
-	hosts    []string
-	hostsStr string // Comma-separated list of hosts
-	username string
-	password string
-
-	// Timeouts
-	timeout        time.Duration // Timeout for queries
-	connectTimeout time.Duration // Timeout for establishing a connection
-
-	// Keyspace
-	ks                         string
-	ksClass                    string // Class for keyspace replication, e.g., SimpleStrategy, NetworkTopologyStrategy
-	ksReplicationFactor        int    // Replication factor for the keyspace, e.g., 1 for SimpleStrategy
-	ksDisableInitialHostLookup bool   // Disable initial host lookup
-	ksNumConns                 int    // Number of connections to use
+	hosts                    string
+	username                 string
+	password                 string
+	keyspace                 string
+	consistency              string
+	localDC                  string
+	timeout                  time.Duration
+	connectTimeout           time.Duration
+	disableInitialHostLookup bool
+	numConns                 int
 }
 
-type scyllaDbComponent struct {
+// Component owns one shared, goroutine-safe session created in Activate.
+// Flags for ID "scylla": -scylla-hosts, -scylla-keyspace, ...
+type Component struct {
 	id string
-	*config
-
-	cluster *gocql.ClusterConfig // ScyllaDB cluster configuration
+	config
+	session gocqlx.Session
 }
 
-func NewScyllaDbComponent(id string) *scyllaDbComponent {
-	return &scyllaDbComponent{
-		id:     id,
-		config: new(config),
+type Option func(*Component)
+
+func WithHosts(hosts ...string) Option {
+	return func(c *Component) { c.hosts = strings.Join(hosts, ",") }
+}
+func WithKeyspace(ks string) Option { return func(c *Component) { c.keyspace = ks } }
+func WithLocalDC(dc string) Option  { return func(c *Component) { c.localDC = dc } }
+
+func New(id string, opts ...Option) *Component {
+	c := &Component{
+		id: id,
+		config: config{
+			hosts:                    "localhost:9042",
+			consistency:              "LOCAL_QUORUM",
+			timeout:                  10 * time.Second,
+			connectTimeout:           10 * time.Second,
+			disableInitialHostLookup: false,
+			numConns:                 10,
+		},
 	}
-}
-
-func (s *scyllaDbComponent) ID() string {
-	return s.id
-}
-
-func (s *scyllaDbComponent) InitFlags(fs *flag.FlagSet) {
-	fs.StringVar(&s.hostsStr, s.id+"-hosts", "localhost:9042,localhost:9043,localhost:9044", "List of ScyllaDB hosts, not empty (e.g. localhost:9042,localhost:9043,localhost:9044)")
-	fs.StringVar(&s.config.username, s.id+"-username", "", "ScyllaDB username for authentication")
-	fs.StringVar(&s.config.password, s.id+"-password", "", "ScyllaDB password for authentication")
-
-	fs.DurationVar(&s.config.timeout, s.id+"-timeout", 10*time.Second, "Timeout for ScyllaDB queries, e.g. 10s")
-	fs.DurationVar(&s.config.connectTimeout, s.id+"-connect-timeout", 10*time.Second, "Timeout for establishing a connection to ScyllaDB, e.g. 10s")
-
-	fs.StringVar(&s.config.ks, s.id+"-keyspace", "", "ScyllaDB keyspace to use, not empty (e.g. catalog, admin, etc.)")
-	fs.StringVar(&s.config.ksClass, s.id+"-keyspace-class", "NetworkTopologyStrategy", "ScyllaDB keyspace replication class (e.g. SimpleStrategy, NetworkTopologyStrategy)")
-	fs.IntVar(&s.config.ksReplicationFactor, s.id+"-keyspace-replication-factor", 1, "ScyllaDB keyspace replication factor (e.g. 1 for SimpleStrategy)")
-	fs.BoolVar(&s.config.ksDisableInitialHostLookup, s.id+"-keyspace-disable-initial-host-lookup", true, "Disable initial host lookup for ScyllaDB keyspace")
-	fs.IntVar(&s.config.ksNumConns, s.id+"-keyspace-num-conns", 10, "Number of connections to use for ScyllaDB keyspace")
-}
-
-func (s *scyllaDbComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
-	if s.hostsStr == "" || s.config.ks == "" {
-		return fmt.Errorf("hosts or keyspace not configured: hosts=%s, keyspace=%s", s.hostsStr, s.config.ks)
+	for _, opt := range opts {
+		opt(c)
 	}
+	return c
+}
 
-	// parse the hosts from the comma-separated string
-	s.hosts = strings.Split(s.hostsStr, ",")
+func (c *Component) ID() string { return c.id }
 
-	// Create a new ScyllaDB cluster configuration
-	cluster := gocql.NewCluster(s.config.hosts...)
-	cluster.Keyspace = s.config.ks
-	cluster.Consistency = gocql.LocalQuorum
-	cluster.Timeout = s.config.timeout
-	cluster.ConnectTimeout = s.config.connectTimeout
-	cluster.NumConns = s.config.ksNumConns
+func (c *Component) InitFlags(fs *flag.FlagSet) {
+	p := c.id + "-"
+	fs.StringVar(&c.hosts, p+"hosts", c.hosts, "Comma-separated contact points, e.g. host1:9042,host2:9042")
+	fs.StringVar(&c.username, p+"username", c.username, "Username (empty = no authentication)")
+	fs.StringVar(&c.password, p+"password", c.password, "Password")
+	fs.StringVar(&c.keyspace, p+"keyspace", c.keyspace, "Keyspace (required)")
+	fs.StringVar(&c.consistency, p+"consistency", c.consistency, "Default consistency, e.g. LOCAL_QUORUM, QUORUM, ONE")
+	fs.StringVar(&c.localDC, p+"local-dc", c.localDC, "Local datacenter for DC-aware routing (empty = round robin)")
+	fs.DurationVar(&c.timeout, p+"timeout", c.timeout, "Query timeout")
+	fs.DurationVar(&c.connectTimeout, p+"connect-timeout", c.connectTimeout, "Connection timeout")
+	fs.BoolVar(&c.disableInitialHostLookup, p+"disable-initial-host-lookup", c.disableInitialHostLookup, "Only use the contact points (no peer discovery), e.g. behind NAT")
+	fs.IntVar(&c.numConns, p+"num-conns", c.numConns, "Connections per host (per shard is automatic with the scylla driver)")
+}
 
-	// Note: TokenAwareHostPolicy will be set per session to avoid sharing between sessions
-	// This follows best practice to avoid "sharing token aware host selection policy between sessions is not supported" error
-
-	// Disable initial host lookup, it helps with faster startup
-	cluster.DisableInitialHostLookup = s.config.ksDisableInitialHostLookup
-
-	// If username and password are provided, set the authenticator
-	// This is optional, if not provided, it will connect without authentication
-	if s.config.username != "" && s.config.password != "" {
-		cluster.Authenticator = gocql.PasswordAuthenticator{
-			Username: s.config.username,
-			Password: s.config.password,
+func (c *Component) cluster() (*gocql.ClusterConfig, error) {
+	var hosts []string
+	for _, h := range strings.Split(c.hosts, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			hosts = append(hosts, h)
 		}
 	}
+	if len(hosts) == 0 || c.keyspace == "" {
+		return nil, fmt.Errorf("scylladbc %s: hosts and keyspace are required (hosts=%q keyspace=%q)", c.id, c.hosts, c.keyspace)
+	}
 
-	// Set the cluster configuration to the component
-	s.cluster = cluster
+	var consistency gocql.Consistency
+	if err := consistency.UnmarshalText([]byte(strings.ToUpper(c.consistency))); err != nil {
+		return nil, fmt.Errorf("scylladbc %s: %w", c.id, err)
+	}
 
-	// Log successful activation
-	log.Printf("ScyllaDB component %s activated successfully", s.id)
+	cluster := gocql.NewCluster(hosts...)
+	cluster.Keyspace = c.keyspace
+	cluster.Consistency = consistency
+	cluster.Timeout = c.timeout
+	cluster.ConnectTimeout = c.connectTimeout
+	cluster.NumConns = c.numConns
+	cluster.DisableInitialHostLookup = c.disableInitialHostLookup
 
+	fallback := gocql.RoundRobinHostPolicy()
+	if c.localDC != "" {
+		fallback = gocql.DCAwareRoundRobinPolicy(c.localDC)
+	}
+	cluster.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(fallback)
+
+	if c.username != "" {
+		cluster.Authenticator = gocql.PasswordAuthenticator{Username: c.username, Password: c.password}
+	}
+	return cluster, nil
+}
+
+// Activate validates the configuration and opens the shared session, so
+// connectivity problems surface at startup.
+func (c *Component) Activate(_ context.Context, _ sctx.ServiceContext) error {
+	cluster, err := c.cluster()
+	if err != nil {
+		return err
+	}
+
+	log := slog.With(slog.String("component", c.id))
+	log.Info("Connecting to ScyllaDB", slog.String("keyspace", c.keyspace))
+
+	session, err := gocqlx.WrapSession(cluster.CreateSession())
+	if err != nil {
+		return fmt.Errorf("scylladbc %s: create session: %w", c.id, err)
+	}
+	c.session = session
+	log.Info("Connected to ScyllaDB")
 	return nil
 }
 
-func (s *scyllaDbComponent) Stop(_ context.Context) error {
+func (c *Component) Stop(_ context.Context) error {
+	if c.session.Session != nil {
+		c.session.Close()
+		c.session = gocqlx.Session{}
+	}
 	return nil
 }
 
-// GetCluster returns the ScyllaDB cluster configuration
-func (s *scyllaDbComponent) GetCluster() *gocql.ClusterConfig {
-	return s.cluster
-}
+// Session returns the shared gocql session (nil before Activate).
+// Do not close it: Stop does.
+func (c *Component) Session() *gocql.Session { return c.session.Session }
 
-// CreateSession creates a new ScyllaDB session
-func (s *scyllaDbComponent) CreateSession() (*gocql.Session, error) {
-	if s.cluster == nil {
-		return nil, fmt.Errorf("ScyllaDB cluster is not initialized")
-	}
-
-	// Create a copy of the cluster config to avoid sharing policies between sessions
-	clusterCopy := *s.cluster
-
-	// Set TokenAwareHostPolicy for this session to enhance performance
-	// It routes requests to the replica that is most likely to have the data,
-	// reducing latency and improving throughput.
-	clusterCopy.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(gocql.RoundRobinHostPolicy())
-
-	session, err := clusterCopy.CreateSession()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ScyllaDB session: %w", err)
-	}
-
-	return session, nil
-}
-
-// CreateSessionWithGoCqlX creates a new ScyllaDB session using gocqlx v3
-func (s *scyllaDbComponent) CreateSessionWithGoCqlX() (*gocqlx.Session, error) {
-	if s.cluster == nil {
-		return nil, fmt.Errorf("ScyllaDB cluster is not initialized")
-	}
-
-	// Create a copy of the cluster config to avoid sharing policies between sessions
-	clusterCopy := *s.cluster
-
-	// Set TokenAwareHostPolicy for this session to enhance performance
-	// It routes requests to the replica that is most likely to have the data,
-	// reducing latency and improving throughput.
-	clusterCopy.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(gocql.RoundRobinHostPolicy())
-
-	session, err := gocqlx.WrapSession(clusterCopy.CreateSession())
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ScyllaDB session with gocqlx v3: %w", err)
-	}
-
-	return &session, nil
-}
+// SessionX returns the shared session wrapped by gocqlx.
+// Do not close it: Stop does.
+func (c *Component) SessionX() gocqlx.Session { return c.session }

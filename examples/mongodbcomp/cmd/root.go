@@ -35,13 +35,8 @@ func newServiceCtx() sctx.ServiceContext {
 		// http server (gin) - optional for this example, initialized but not started
 		sctx.WithComponent(ginc.NewGin("gin")),
 		// mongodb component
-		sctx.WithComponent(mongodbc.NewMongoDbComponent("mongodb")),
+		sctx.WithComponent(mongodbc.New("mongodb")),
 	)
-}
-
-type MongoDbComponent interface {
-	GetMongoClient() *mongo.Client
-	GetDatabaseName() string
 }
 
 type GINComponent interface {
@@ -60,7 +55,7 @@ var rootCmd = &cobra.Command{
 			panic(err)
 		}
 
-		mongoComp := serviceCtx.MustGet("mongodb").(MongoDbComponent)
+		mongoComp := sctx.MustGetAs[*mongodbc.Component](serviceCtx, "mongodb")
 		ginComp := serviceCtx.MustGet("gin").(GINComponent)
 
 		router := ginComp.GetRouter()
@@ -72,7 +67,7 @@ var rootCmd = &cobra.Command{
 			otelgin.Middleware(serviceContextName),
 		)
 
-		db := mongoComp.GetMongoClient().Database(mongoComp.GetDatabaseName())
+		db := mongoComp.Database()
 		coll := db.Collection("test")
 
 		type TestDoc struct {

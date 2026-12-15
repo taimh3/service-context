@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/redisc"
 	"github.com/taimaifika/service-context/v2/examples/rediscomp/common"
 	cachebiz "github.com/taimaifika/service-context/v2/examples/rediscomp/services/cache/biz"
 	cacherepo "github.com/taimaifika/service-context/v2/examples/rediscomp/services/cache/repository/redis"
@@ -20,10 +21,10 @@ type CacheService interface {
 
 func ComposeCacheApiService(serviceCtx sctx.ServiceContext) CacheService {
 	// load redis client
-	redisComp := serviceCtx.MustGet(common.KeyCompRedis).(common.RedisComponent)
+	redisComp := sctx.MustGetAs[*redisc.Component](serviceCtx, common.KeyCompRedis)
 
 	// create repository
-	cacheRepo := cacherepo.NewRedisRepo(redisComp.GetRedis())
+	cacheRepo := cacherepo.NewRedisRepo(redisComp.Client())
 
 	// create business logic
 	biz := cachebiz.NewCacheBiz(cacheRepo)

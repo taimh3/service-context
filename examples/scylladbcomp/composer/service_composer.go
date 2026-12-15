@@ -10,6 +10,7 @@ import (
 	taskapi "github.com/taimaifika/service-context/v2/examples/scylladbcomp/services/task/transport/api"
 
 	sctx "github.com/taimaifika/service-context/v2"
+	"github.com/taimaifika/service-context/v2/component/scylladbc"
 )
 
 type TaskService interface {
@@ -26,14 +27,9 @@ type TaskService interface {
 }
 
 func ComposeTaskApiService(serviceCtx sctx.ServiceContext) TaskService {
-	scylla := serviceCtx.MustGet(common.KeyCompScylla).(common.ScyllaComponent)
-	scyllaSession, _ := scylla.CreateSession()
-	scyllaSessionWithGocqlX, _ := scylla.CreateSessionWithGoCqlX()
-	scyllaRepo := taskscyllarepo.NewScyllaRepo(
-		scylla.GetCluster(),
-		scyllaSession,
-		scyllaSessionWithGocqlX,
-	)
+	scylla := sctx.MustGetAs[*scylladbc.Component](serviceCtx, common.KeyCompScylla)
+	sessionX := scylla.SessionX()
+	scyllaRepo := taskscyllarepo.NewScyllaRepo(scylla.Session(), &sessionX)
 
 	biz := taskbiz.NewBiz(scyllaRepo)
 	serviceApi := taskapi.NewApi(serviceCtx, biz)

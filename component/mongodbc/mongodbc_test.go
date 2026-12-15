@@ -7,31 +7,49 @@ import (
 	"time"
 )
 
-func TestMongoDbComponentLifecycle(t *testing.T) {
-	comp := NewMongoDbComponent("mongo")
-	if comp.ID() != "mongo" {
-		t.Fatalf("expected ID 'mongo', got '%s'", comp.ID())
-	}
+func TestDefaultsAndLifecycle(t *testing.T) {
+	c := New("mongo")
+	c.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
-	comp.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
-
-	if comp.config.url != "mongodb://localhost:27017" {
-		t.Fatalf("expected default URL 'mongodb://localhost:27017', got '%s'", comp.config.url)
+	if c.uri != "mongodb://localhost:27017" || c.timeout != 10*time.Second {
+		t.Fatalf("unexpected defaults: uri=%q timeout=%v", c.uri, c.timeout)
 	}
-	if comp.config.timeout != 10*time.Second {
-		t.Fatalf("expected default timeout 10s, got %v", comp.config.timeout)
-	}
-
-	if err := comp.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop error: %v", err)
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop before Activate: %v", err)
 	}
 }
 
-func TestMongoDbComponentGetters(t *testing.T) {
-	comp := NewMongoDbComponent("mongo")
-	comp.config.authSource = "admin_db"
+func TestOptionsSurviveInitFlags(t *testing.T) {
+	c := New("mongo", WithURI("mongodb://db:27017"), WithDatabase("app"))
+	c.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
+	if c.uri != "mongodb://db:27017" || c.database != "app" {
+		t.Fatal("options overwritten by flag defaults")
+	}
+}
 
-	if comp.GetDatabaseName() != "admin_db" {
-		t.Fatalf("expected database name 'admin_db', got '%s'", comp.GetDatabaseName())
+func TestDatabaseName(t *testing.T) {
+	c := New("mongo")
+	c.authSource = "admin"
+	if c.DatabaseName() != "admin" {
+		t.Fatalf("expected fallback to auth source, got %q", c.DatabaseName())
+	}
+	c.database = "app"
+	if c.DatabaseName() != "app" {
+		t.Fatalf("expected -database to win, got %q", c.DatabaseName())
+	}
+}
+
+func TestActivateFailsFast(t *testing.T) {
+	c := New("mongo", WithURI("mongodb://127.0.0.1:1"))
+	c.serverSelectionTimeout = 200 * time.Millisecond
+	start := time.Now()
+	if err := c.Activate(context.Background(), nil); err == nil {
+		t.Fatal("expected ping error")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("Activate did not honour the server selection timeout")
+	}
+	if c.Client() != nil {
+		t.Fatal("client must stay nil when Activate fails")
 	}
 }

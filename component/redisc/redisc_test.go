@@ -1,64 +1,77 @@
 package redisc
 
 import (
+	"context"
 	"flag"
 	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-func TestNewRedisComponent(t *testing.T) {
-	rc := NewRedisComponent("redis",
-		WithURL("localhost:6379"),
+func TestOptionsSurviveInitFlags(t *testing.T) {
+	c := New("redis",
+		WithAddrs("redis:6379"),
 		WithUsername("myuser"),
 		WithPassword("mypass"),
 		WithDB(2),
 		WithProtocol(2),
-		WithIsCluster(false),
-		WithDisableIdentity(true),
-		WithDisableMaintNotifications(true),
-		WithOpenTelemetry(true),
-		WithOpenTelemetryTraces(true),
-		WithOpenTelemetryMetrics(true),
+		WithCluster(true),
+		WithDisableIdentity(false),
+		WithOpenTelemetry(true, true),
 	)
+	c.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 
-	if rc.ID() != "redis" {
-		t.Errorf("expected id 'redis', got '%s'", rc.ID())
+	if c.ID() != "redis" || c.addrs != "redis:6379" || c.username != "myuser" || c.password != "mypass" ||
+		c.db != 2 || c.protocol != 2 || !c.cluster || c.disableIdentity || !c.otelTraces || !c.otelMetrics {
+		t.Fatalf("options overwritten by flag defaults: %+v", c.config)
 	}
+}
 
-	if rc.url != "localhost:6379" {
-		t.Errorf("expected url 'localhost:6379', got '%s'", rc.url)
+func TestDefaults(t *testing.T) {
+	c := New("redis")
+	c.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
+	if c.addrs != "localhost:6379" || c.cluster {
+		t.Fatalf("expected standalone localhost:6379 by default, got %+v", c.config)
 	}
+}
 
-	if rc.username != "myuser" {
-		t.Errorf("expected username 'myuser', got '%s'", rc.username)
+func TestNewClientMode(t *testing.T) {
+	c := New("redis", WithAddrs("a:6379", "b:6379"))
+	client, err := c.newClient()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	if rc.password != "mypass" {
-		t.Errorf("expected password 'mypass', got '%s'", rc.password)
+	if _, ok := client.(*redis.Client); !ok {
+		t.Fatalf("expected *redis.Client, got %T", client)
 	}
+	_ = client.Close()
 
-	if rc.db != 2 {
-		t.Errorf("expected db 2, got %d", rc.db)
+	c = New("redis", WithAddrs("a:6379", "b:6379"), WithCluster(true))
+	client, err = c.newClient()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	if rc.protocol != 2 {
-		t.Errorf("expected protocol 2, got %d", rc.protocol)
+	if _, ok := client.(*redis.ClusterClient); !ok {
+		t.Fatalf("expected *redis.ClusterClient, got %T", client)
 	}
+	_ = client.Close()
 
-	if rc.isCluster {
-		t.Errorf("expected isCluster to be false")
+	if _, err := New("redis", WithAddrs(" ")).newClient(); err == nil {
+		t.Fatal("expected error without address")
 	}
+}
 
-	if !rc.disableIdentity {
-		t.Errorf("expected disableIdentity to be true")
+func TestActivateFailsFast(t *testing.T) {
+	c := New("redis", WithAddrs("127.0.0.1:1"))
+	c.pingTimeout = 300 * time.Millisecond
+	if err := c.Activate(context.Background(), nil); err == nil {
+		t.Fatal("expected ping error")
 	}
-
-	if !rc.disableMaintNotifications {
-		t.Errorf("expected disableMaintNotifications to be true")
+	if c.Client() != nil {
+		t.Fatal("client must stay nil when Activate fails")
 	}
-
-	if !rc.isOpenTelemetry || !rc.isOpenTelemetryTraces || !rc.isOpenTelemetryMetrics {
-		t.Errorf("expected OpenTelemetry flags to be true")
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-
-	rc.InitFlags(flag.NewFlagSet("test", flag.ContinueOnError))
 }

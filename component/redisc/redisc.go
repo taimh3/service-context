@@ -1,10 +1,13 @@
+// Package redisc provides a Redis (standalone or cluster) client component.
 package redisc
 
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
@@ -14,287 +17,164 @@ import (
 )
 
 type config struct {
-	url      string
+	addrs    string
 	username string
 	password string
 	db       int
-	protocol int // 0 (default/auto), 2 (RESP2 for Redis 6/proxies), 3 (RESP3 for Redis 7/8)
+	protocol int // 0 (auto), 2 (RESP2 for Redis 6/proxies), 3 (RESP3)
 
-	isCluster                 bool
+	cluster                   bool
 	disableIdentity           bool
 	disableMaintNotifications bool
+	pingTimeout               time.Duration
 
-	// Enable OpenTelemetry instrumentation.
-	isOpenTelemetry bool
-	// Enable tracing instrumentation.
-	isOpenTelemetryTraces bool
-	// Enable metrics instrumentation.
-	isOpenTelemetryMetrics bool
+	otelTraces  bool
+	otelMetrics bool
 }
 
-type redisComponent struct {
+// Component owns a redis.UniversalClient (a *redis.Client or a
+// *redis.ClusterClient depending on -<id>-cluster).
+type Component struct {
 	id string
-
-	*config
-
-	redis            *redis.ClusterClient
-	standaloneClient *redis.Client
-	universalClient  redis.UniversalClient
+	config
+	client redis.UniversalClient
 }
 
-type Option func(*redisComponent)
+type Option func(*Component)
 
-func WithURL(url string) Option {
-	return func(r *redisComponent) {
-		r.url = url
-	}
+func WithAddrs(addrs ...string) Option {
+	return func(c *Component) { c.addrs = strings.Join(addrs, ",") }
 }
-
-func WithUsername(username string) Option {
-	return func(r *redisComponent) {
-		r.username = username
-	}
-}
-
-func WithPassword(password string) Option {
-	return func(r *redisComponent) {
-		r.password = password
-	}
-}
-
-func WithDB(db int) Option {
-	return func(r *redisComponent) {
-		r.db = db
-	}
-}
-
-func WithProtocol(protocol int) Option {
-	return func(r *redisComponent) {
-		r.protocol = protocol
-	}
-}
-
-func WithIsCluster(isCluster bool) Option {
-	return func(r *redisComponent) {
-		r.isCluster = isCluster
-	}
-}
-
+func WithUsername(username string) Option { return func(c *Component) { c.username = username } }
+func WithPassword(password string) Option { return func(c *Component) { c.password = password } }
+func WithDB(db int) Option                { return func(c *Component) { c.db = db } }
+func WithProtocol(protocol int) Option    { return func(c *Component) { c.protocol = protocol } }
+func WithCluster(cluster bool) Option     { return func(c *Component) { c.cluster = cluster } }
 func WithDisableIdentity(disable bool) Option {
-	return func(r *redisComponent) {
-		r.disableIdentity = disable
-	}
+	return func(c *Component) { c.disableIdentity = disable }
 }
-
 func WithDisableMaintNotifications(disable bool) Option {
-	return func(r *redisComponent) {
-		r.disableMaintNotifications = disable
-	}
+	return func(c *Component) { c.disableMaintNotifications = disable }
 }
 
-func WithOpenTelemetry(enable bool) Option {
-	return func(r *redisComponent) {
-		r.isOpenTelemetry = enable
-	}
+// WithOpenTelemetry enables tracing and/or metrics instrumentation.
+func WithOpenTelemetry(traces, metrics bool) Option {
+	return func(c *Component) { c.otelTraces, c.otelMetrics = traces, metrics }
 }
 
-func WithOpenTelemetryTraces(enable bool) Option {
-	return func(r *redisComponent) {
-		r.isOpenTelemetryTraces = enable
-	}
-}
-
-func WithOpenTelemetryMetrics(enable bool) Option {
-	return func(r *redisComponent) {
-		r.isOpenTelemetryMetrics = enable
-	}
-}
-
-func NewRedisComponent(id string, opts ...Option) *redisComponent {
-	r := &redisComponent{
+func New(id string, opts ...Option) *Component {
+	c := &Component{
 		id: id,
-		config: &config{
-			isCluster:                 true,
+		config: config{
+			addrs:                     "localhost:6379",
 			disableIdentity:           true,
 			disableMaintNotifications: true,
-			protocol:                  0,
-			db:                        0,
+			pingTimeout:               5 * time.Second,
 		},
 	}
 	for _, opt := range opts {
-		opt(r)
+		opt(c)
 	}
-	return r
+	return c
 }
 
-func (r *redisComponent) healthCheck() error {
-	if r.universalClient != nil {
-		_, err := r.universalClient.Ping(context.Background()).Result()
-		return err
-	}
-	return nil
+func (c *Component) ID() string { return c.id }
+
+func (c *Component) InitFlags(fs *flag.FlagSet) {
+	p := c.id + "-"
+	fs.StringVar(&c.addrs, p+"addrs", c.addrs, "Comma-separated addresses (standalone uses the first one)")
+	fs.StringVar(&c.username, p+"username", c.username, "ACL username (Redis 6+)")
+	fs.StringVar(&c.password, p+"password", c.password, "Password")
+	fs.IntVar(&c.db, p+"db", c.db, "Database index (standalone only)")
+	fs.IntVar(&c.protocol, p+"protocol", c.protocol, "Protocol: 0 auto | 2 RESP2 | 3 RESP3")
+	fs.BoolVar(&c.cluster, p+"cluster", c.cluster, "Use Redis Cluster")
+	fs.BoolVar(&c.disableIdentity, p+"disable-identity", c.disableIdentity, "Do not send CLIENT SETINFO on connect (Redis < 7.2)")
+	fs.BoolVar(&c.disableMaintNotifications, p+"disable-maint-notifications", c.disableMaintNotifications, "Do not send CLIENT MAINT_NOTIFICATIONS on connect")
+	fs.DurationVar(&c.pingTimeout, p+"ping-timeout", c.pingTimeout, "Timeout of the connectivity check in Activate")
+	fs.BoolVar(&c.otelTraces, p+"otel-traces", c.otelTraces, "Enable OpenTelemetry tracing")
+	fs.BoolVar(&c.otelMetrics, p+"otel-metrics", c.otelMetrics, "Enable OpenTelemetry metrics")
 }
 
-// GetRedis returns the ClusterClient (for backwards compatibility).
-func (r *redisComponent) GetRedis() *redis.ClusterClient {
-	return r.redis
+func (c *Component) newClient() (redis.UniversalClient, error) {
+	var addrs []string
+	for _, a := range strings.Split(c.addrs, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			addrs = append(addrs, a)
+		}
+	}
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("redisc %s: no address configured", c.id)
+	}
+
+	var maint *maintnotifications.Config
+	if c.disableMaintNotifications {
+		maint = &maintnotifications.Config{Mode: maintnotifications.ModeDisabled}
+	}
+
+	if c.cluster {
+		return redis.NewClusterClient(&redis.ClusterOptions{
+			Addrs:                    addrs,
+			Username:                 c.username,
+			Password:                 c.password,
+			Protocol:                 c.protocol,
+			DisableIdentity:          c.disableIdentity,
+			MaintNotificationsConfig: maint,
+		}), nil
+	}
+	return redis.NewClient(&redis.Options{
+		Addr:                     addrs[0],
+		Username:                 c.username,
+		Password:                 c.password,
+		DB:                       c.db,
+		Protocol:                 c.protocol,
+		DisableIdentity:          c.disableIdentity,
+		MaintNotificationsConfig: maint,
+	}), nil
 }
 
-// GetStandaloneClient returns the standalone Client.
-func (r *redisComponent) GetStandaloneClient() *redis.Client {
-	return r.standaloneClient
-}
-
-// GetUniversalClient returns the UniversalClient interface supporting both Cluster and Standalone clients.
-func (r *redisComponent) GetUniversalClient() redis.UniversalClient {
-	return r.universalClient
-}
-
-func (r *redisComponent) ID() string {
-	return r.id
-}
-
-func (r *redisComponent) InitFlags(fs *flag.FlagSet) {
-	if fs.Lookup(r.id+"-url") == nil {
-		fs.StringVar(&r.url, r.id+"-url", "localhost-0:6379,localhost-1:6379,localhost-2:6379", "redis urls. default: localhost-0:6379,localhost-1:6379,localhost-2:6379")
-	}
-	if fs.Lookup(r.id+"-username") == nil {
-		fs.StringVar(&r.username, r.id+"-username", "", "redis username. default: ''")
-	}
-	if fs.Lookup(r.id+"-password") == nil {
-		fs.StringVar(&r.password, r.id+"-password", "", "redis password. default: ''")
-	}
-	if fs.Lookup(r.id+"-db") == nil {
-		fs.IntVar(&r.db, r.id+"-db", 0, "redis database index (standalone mode only). default: 0")
-	}
-	if fs.Lookup(r.id+"-protocol") == nil {
-		fs.IntVar(&r.protocol, r.id+"-protocol", 0, "redis protocol (0: auto, 2: RESP2, 3: RESP3). default: 0")
-	}
-	if fs.Lookup(r.id+"-is-cluster") == nil {
-		fs.BoolVar(&r.isCluster, r.id+"-is-cluster", true, "redis cluster mode (true for cluster, false for standalone). default: true")
-	}
-	if fs.Lookup(r.id+"-disable-identity") == nil {
-		fs.BoolVar(&r.disableIdentity, r.id+"-disable-identity", true, "disable CLIENT SETINFO command on connection init (for Redis < 7.2). default: true")
-	}
-	if fs.Lookup(r.id+"-disable-maint-notifications") == nil {
-		fs.BoolVar(&r.disableMaintNotifications, r.id+"-disable-maint-notifications", true, "disable CLIENT MAINT_NOTIFICATIONS command on connect. default: true")
-	}
-
-	// OpenTelemetry flags
-	if fs.Lookup(r.id+"-is-otel") == nil {
-		fs.BoolVar(&r.isOpenTelemetry, r.id+"-is-otel", false, "enable OpenTelemetry instrumentation. default: false")
-	}
-	if fs.Lookup(r.id+"-is-otel-traces") == nil {
-		fs.BoolVar(&r.isOpenTelemetryTraces, r.id+"-is-otel-traces", false, "enable OpenTelemetry tracing instrumentation. default: false")
-	}
-	if fs.Lookup(r.id+"-is-otel-metrics") == nil {
-		fs.BoolVar(&r.isOpenTelemetryMetrics, r.id+"-is-otel-metrics", false, "enable OpenTelemetry metrics instrumentation. default: false")
-	}
-}
-
-func (r *redisComponent) Activate(ctx context.Context, _ sctx.ServiceContext) error {
-	addrs := strings.Split(r.url, ",")
-
-	if r.isCluster {
-		opts := &redis.ClusterOptions{
-			Addrs:           addrs,
-			DisableIdentity: r.disableIdentity,
-			Protocol:        r.protocol,
-		}
-
-		if r.disableMaintNotifications {
-			opts.MaintNotificationsConfig = &maintnotifications.Config{
-				Mode: maintnotifications.ModeDisabled,
-			}
-		}
-
-		// Support password-only authentication (common in Redis 6.x) as well as ACL username+password
-		if r.password != "" {
-			opts.Password = r.password
-			if r.username != "" {
-				opts.Username = r.username
-			}
-		}
-
-		r.redis = redis.NewClusterClient(opts)
-		r.universalClient = r.redis
-	} else {
-		addr := "localhost:6379"
-		if len(addrs) > 0 && strings.TrimSpace(addrs[0]) != "" {
-			addr = strings.TrimSpace(addrs[0])
-		}
-
-		opts := &redis.Options{
-			Addr:            addr,
-			DB:              r.db,
-			DisableIdentity: r.disableIdentity,
-			Protocol:        r.protocol,
-		}
-
-		if r.disableMaintNotifications {
-			opts.MaintNotificationsConfig = &maintnotifications.Config{
-				Mode: maintnotifications.ModeDisabled,
-			}
-		}
-
-		// Support password-only authentication (common in Redis 6.x) as well as ACL username+password
-		if r.password != "" {
-			opts.Password = r.password
-			if r.username != "" {
-				opts.Username = r.username
-			}
-		}
-
-		r.standaloneClient = redis.NewClient(opts)
-		r.universalClient = r.standaloneClient
-	}
-
-	// OpenTelemetry instrumentation
-	if r.isOpenTelemetry {
-		slog.Info("OpenTelemetry instrumentation enabled")
-		if r.isOpenTelemetryTraces {
-			slog.Info("Tracing instrumentation enabled")
-			if r.isCluster && r.redis != nil {
-				if err := redisotel.InstrumentTracing(r.redis); err != nil {
-					return err
-				}
-			} else if r.standaloneClient != nil {
-				if err := redisotel.InstrumentTracing(r.standaloneClient); err != nil {
-					return err
-				}
-			}
-		}
-
-		if r.isOpenTelemetryMetrics {
-			slog.Info("Metrics instrumentation enabled")
-			if r.isCluster && r.redis != nil {
-				if err := redisotel.InstrumentMetrics(r.redis); err != nil {
-					return err
-				}
-			} else if r.standaloneClient != nil {
-				if err := redisotel.InstrumentMetrics(r.standaloneClient); err != nil {
-					return err
-				}
-			}
-		}
-	}
-
-	slog.Info("Connect to redis...")
-
-	// health check
-	err := r.healthCheck()
+func (c *Component) Activate(ctx context.Context, _ sctx.ServiceContext) error {
+	client, err := c.newClient()
 	if err != nil {
 		return err
 	}
 
-	slog.Info("Connect to redis success")
-
-	return nil
-}
-
-func (r *redisComponent) Stop(_ context.Context) error {
-	if r.universalClient != nil {
-		return r.universalClient.Close()
+	if c.otelTraces {
+		if err := redisotel.InstrumentTracing(client); err != nil {
+			_ = client.Close()
+			return fmt.Errorf("redisc %s: tracing: %w", c.id, err)
+		}
 	}
+	if c.otelMetrics {
+		if err := redisotel.InstrumentMetrics(client); err != nil {
+			_ = client.Close()
+			return fmt.Errorf("redisc %s: metrics: %w", c.id, err)
+		}
+	}
+
+	log := slog.With(slog.String("component", c.id))
+	log.Info("Connecting to Redis", slog.Bool("cluster", c.cluster))
+
+	pingCtx, cancel := context.WithTimeout(ctx, c.pingTimeout)
+	defer cancel()
+	if err := client.Ping(pingCtx).Err(); err != nil {
+		_ = client.Close()
+		return fmt.Errorf("redisc %s: ping: %w", c.id, err)
+	}
+
+	c.client = client
+	log.Info("Connected to Redis")
 	return nil
 }
+
+func (c *Component) Stop(_ context.Context) error {
+	if c.client == nil {
+		return nil
+	}
+	err := c.client.Close()
+	c.client = nil
+	return err
+}
+
+// Client returns the client: a *redis.Client in standalone mode or a
+// *redis.ClusterClient in cluster mode (nil before Activate).
+func (c *Component) Client() redis.UniversalClient { return c.client }

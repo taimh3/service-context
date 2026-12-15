@@ -32,7 +32,7 @@ func newServiceCtx() sctx.ServiceContext {
 		sctx.WithComponent(slogc.NewSlogComponent()),
 		sctx.WithComponent(otelc.NewOtel("otel")),
 		sctx.WithComponent(ginc.NewGin("gin")),
-		sctx.WithComponent(redisc.NewRedisComponent(common.KeyCompRedis)),
+		sctx.WithComponent(redisc.New(common.KeyCompRedis)),
 	)
 }
 
@@ -50,9 +50,9 @@ var rootCmd = &cobra.Command{
 		// Initialize global error context
 		core.InitGlobalErrorContext()
 
-		redisc := serviceCtx.MustGet(common.KeyCompRedis).(common.RedisComponent)
+		redisComp := sctx.MustGetAs[*redisc.Component](serviceCtx, common.KeyCompRedis)
 		ginComp := serviceCtx.MustGet(common.KeyCompGIN).(common.GINComponent)
-		redis := redisc.GetRedis()
+		redis := redisComp.Client()
 
 		router := ginComp.GetRouter()
 		// middlewares
