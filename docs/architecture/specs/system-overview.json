@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "service-context: tổng quan kiến trúc",
+    "output": "docs/architecture/diagrams/system-overview.html",
+    "quality_profile": "showcase",
+    "locale": "vi",
+    "repository": {
+      "url": "git@github.com:taimh3/service-context.git",
+      "provider": "github",
+      "link_mode": "local-only",
+      "revision": "06505555e2642a82dca6f66805ee9a980e835446"
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "app",
+      "type": "external",
+      "label": "Ứng dụng dùng thư viện",
+      "sublabel": "examples/* (ginhttp, rediscomp…)",
+      "explanation": "Ứng dụng gọi sctx.NewServiceContext với WithName/WithComponent, rồi Load(), lấy component bằng MustGet(id), đăng ký route và cuối cùng gọi Stop(). Ví dụ ginhttp tự chạy http.Server với router từ ginc.",
+      "sources": [
+        { "path": "examples/ginhttp/main.go", "line": 28, "end_line": 83, "label": "NewServiceContext → Load → MustGet → Stop" },
+        { "path": "examples/rediscomp/cmd/root.go", "line": 30, "end_line": 64, "label": "đăng ký slogc/otelc/ginc/redisc" }
+      ]
+    },
+    {
+      "id": "sctx",
+      "type": "backend",
+      "label": "ServiceContext",
+      "sublabel": "registry: slice + map theo ID",
+      "tag": "Load / Stop theo thứ tự đăng ký",
+      "explanation": "serviceCtx giữ components []Component (thứ tự đăng ký) và store map[ID]. WithComponent bỏ qua ID trùng. Load() gọi Activate lần lượt và dừng ở lỗi đầu tiên; Stop() cũng duyệt theo thứ tự đăng ký (không đảo ngược) và dừng ở lỗi đầu tiên. Get/MustGet tra theo ID; MustGet panic nếu không có.",
+      "sources": [
+        { "path": "service_context.go", "line": 24, "end_line": 64, "label": "Component, ServiceContext, NewServiceContext" },
+        { "path": "service_context.go", "line": 96, "end_line": 119, "label": "Load / Stop" },
+        { "path": "service_context.go", "line": 131, "end_line": 138, "label": "WithComponent" }
+      ]
+    },
+    {
+      "id": "flags",
+      "type": "backend",
+      "label": "Flags & env",
+      "sublabel": "flag.go + flagenv + godotenv",
+      "explanation": "initFlags đăng ký flag app-env và gọi InitFlags() của từng component. parseFlags nạp file ENV_FILE (mặc định .env) bằng godotenv nếu tồn tại, rồi AppFlagSet.Parse gọi flagenv.Parse: flag chưa đặt tường minh lấy giá trị từ biến môi trường tên UPPER_SNAKE (dấu . và - thành _).",
+      "sources": [
+        { "path": "service_context.go", "line": 140, "end_line": 157, "label": "parseFlags: ENV_FILE/.env" },
+        { "path": "flag.go", "line": 79, "end_line": 82, "label": "AppFlagSet.Parse" },
+        { "path": "flagenv/flagenv.go", "line": 27, "end_line": 67, "label": "env → flag" }
+      ]
+    },
+    {
+      "id": "http",
+      "type": "backend",
+      "label": "HTTP: ginc, httpc",
+      "sublabel": "gin router · http.Client + otelhttp",
+      "explanation": "ginc.Activate chỉ tạo gin.New() (gin-port, gin-mode qua flag); việc listen do ứng dụng làm. httpc.Activate tạo http.Client có transport otelhttp; MakeRequest gọi API bên ngoài.",
+      "sources": [
+        { "path": "component/ginc/gin.go", "line": 39, "end_line": 63, "label": "ginc Activate/InitFlags" },
+        { "path": "component/httpc/http_comp.go", "line": 51, "end_line": 64, "label": "httpc Activate" }
+      ]
+    },
+    {
+      "id": "data",
+      "type": "backend",
+      "label": "Data: gormc, redisc, mongodbc, scylladbc",
+      "sublabel": "gorm · go-redis · mongo-driver · gocql",
+      "explanation": "gormc mở kết nối qua dialets (mysql/postgres/sqlite/mssql). redisc tạo client standalone hoặc cluster, tùy chọn redisotel, rồi Ping. mongodbc Connect + Ping. scylladbc chỉ dựng ClusterConfig trong Activate; session được tạo khi gọi CreateSession.",
+      "sources": [
+        { "path": "component/gormc/gorm.go", "line": 141, "end_line": 158, "label": "gormc Activate" },
+        { "path": "component/redisc/redisc.go", "line": 195, "end_line": 293, "label": "redisc Activate + healthCheck" },
+        { "path": "component/mongodbc/mongodbc.go", "line": 102, "end_line": 160, "label": "mongodbc Activate" }
+      ]
+    },
+    {
+      "id": "msg",
+      "type": "backend",
+      "label": "Messaging: kafkac",
+      "sublabel": "sarama SyncProducer",
+      "explanation": "Activate tạo sarama.SyncProducer; SendMessage gửi tin có span OTel; NewConsumerGroup tạo consumer group theo yêu cầu; Stop đóng producer.",
+      "sources": [
+        { "path": "component/kafkac/kafkac.go", "line": 56, "end_line": 96, "label": "Activate / Stop" },
+        { "path": "component/kafkac/kafkac.go", "line": 102, "end_line": 135, "label": "SendMessage / ConsumerGroup" }
+      ]
+    },
+    {
+      "id": "obs",
+      "type": "backend",
+      "label": "Observability: otelc, slogc",
+      "sublabel": "OTel SDK · slog default logger",
+      "explanation": "slogc đặt slog default (text/json ra stdout). otelc (khi bật) dựng trace/meter/logger provider, exporter OTLP gRPC hoặc HTTP, và có thể thay slog default bằng otelslog. Stop gọi shutdown của SDK.",
+      "sources": [
+        { "path": "component/slogc/slog.go", "line": 64, "end_line": 77, "label": "slogc Activate" },
+        { "path": "component/otelc/otel.go", "line": 159, "end_line": 188, "label": "otelc Activate / Stop" },
+        { "path": "component/otelc/otel.go", "line": 240, "end_line": 276, "label": "providers + otelslog" }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "security",
+      "label": "Auth: jwtc",
+      "sublabel": "golang-jwt HS256",
+      "explanation": "Activate chỉ kiểm tra cấu hình (secret ≥ 32 ký tự, thời hạn token > 60s). IssueToken/ParseToken ký và xác minh HS256 trong tiến trình, không gọi dịch vụ ngoài.",
+      "sources": [
+        { "path": "component/jwtc/jwt.go", "line": 54, "end_line": 64, "label": "Activate: kiểm tra cấu hình" },
+        { "path": "component/jwtc/jwt.go", "line": 70, "end_line": 110, "label": "IssueToken / ParseToken" }
+      ]
+    },
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "core/ tiện ích dùng chung",
+      "sublabel": "response, error, paging, UID, recover",
+      "explanation": "Gói tiện ích không phải Component: không đăng ký vào ServiceContext. Handler gọi trực tiếp, ví dụ WriteSuccessResponse / WriteStandardErrorResponse và InitGlobalErrorContext trong rediscomp.",
+      "sources": [
+        { "path": "core/response_error_util.go", "line": 43, "end_line": 52, "label": "InitGlobalErrorContext" },
+        { "path": "core/response_util.go", "line": 42, "end_line": 44, "label": "WriteStandardErrorResponse" },
+        { "path": "examples/rediscomp/services/cache/transport/api/cache_api.go", "line": 44, "end_line": 64, "label": "handler dùng core" }
+      ]
+    },
+    {
+      "id": "stores",
+      "type": "database",
+      "label": "Cơ sở dữ liệu",
+      "sublabel": "SQL · Redis · MongoDB · ScyllaDB",
+      "explanation": "Hệ thống ngoài do ứng dụng cấu hình qua flag/env; thư viện chỉ chứa client. Engine SQL chọn theo db-type: mysql, postgres, sqlite, mssql.",
+      "sources": [
+        { "path": "component/gormc/gorm.go", "line": 209, "end_line": 227, "label": "dialets theo db-type" },
+        { "path": "component/gormc/dialets/postgres.go", "line": 12, "end_line": 12, "label": "gorm.Open" },
+        { "path": "component/scylladbc/scylladbc.go", "line": 117, "end_line": 128, "label": "CreateSession (lazy)" }
+      ]
+    },
+    {
+      "id": "kafka",
+      "type": "messagebus",
+      "label": "Kafka brokers",
+      "sublabel": "danh sách addrs từ flag",
+      "sources": [
+        { "path": "component/kafkac/kafkac.go", "line": 75, "end_line": 85, "label": "NewSyncProducer(addrs)" }
+      ]
+    },
+    {
+      "id": "otlp",
+      "type": "cloud",
+      "label": "OTLP collector",
+      "sublabel": "gRPC hoặc HTTP endpoint",
+      "explanation": "Endpoint và giao thức lấy từ flag <prefix>-exporter-otlp-endpoint / -protocol. Collector cụ thể (ví dụ Jaeger trong examples/otelcomp) là assumed, không xác minh trong mã thư viện.",
+      "sources": [
+        { "path": "component/otelc/otel.go", "line": 336, "end_line": 364, "label": "OTLP trace exporter" }
+      ]
+    }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "component/ (triển khai interface Component)", "wraps": ["http", "data", "msg", "obs", "auth"] },
+    { "kind": "region", "label": "Hạ tầng bên ngoài", "wraps": ["stores", "kafka", "otlp"] }
+  ],
+  "connections": [
+    { "id": "app-new", "from": "app", "to": "sctx", "label": "NewServiceContext, Load, MustGet, Stop", "variant": "emphasis" },
+    { "id": "sctx-flags", "from": "sctx", "to": "flags", "label": "initFlags → parseFlags" },
+    { "id": "sctx-http", "from": "sctx", "to": "http", "label": "Activate" },
+    { "id": "sctx-data", "from": "sctx", "to": "data", "label": "Activate" },
+    { "id": "sctx-msg", "from": "sctx", "to": "msg", "label": "Activate" },
+    { "id": "sctx-obs", "from": "sctx", "to": "obs", "label": "Activate" },
+    { "id": "sctx-auth", "from": "sctx", "to": "auth", "label": "Activate" },
+    { "id": "data-stores", "from": "data", "to": "stores", "label": "connect + Ping" },
+    { "id": "msg-kafka", "from": "msg", "to": "kafka", "label": "produce" },
+    { "id": "obs-otlp", "from": "obs", "to": "otlp", "label": "OTLP export (nếu bật)", "variant": "dashed" },
+    { "id": "app-core", "from": "app", "to": "core", "label": "handler gọi trực tiếp" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Vòng đời",
+      "items": [
+        "InitFlags → parse env/flag (trong NewServiceContext) → Activate (Load) → Stop",
+        "Load và Stop đều duyệt theo thứ tự WithComponent; Stop KHÔNG đảo ngược",
+        "Lỗi đầu tiên dừng Load/Stop; MustGet panic nếu thiếu ID"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Cấu hình",
+      "items": [
+        "ENV_FILE (mặc định .env) nạp bằng godotenv nếu file tồn tại",
+        "flagenv: tên flag → biến môi trường UPPER_SNAKE, flagenv.Prefix tùy chọn",
+        "OutEnv() in mẫu biến môi trường cho mọi flag"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Chi tiết component",
+      "items": [
+        "ginc chỉ tạo router; ứng dụng tự ListenAndServe (examples/ginhttp)",
+        "scylladbc không kết nối trong Activate; session tạo khi CreateSession",
+        "gin/gorm/mongo/scylla/jwt Stop() trả nil, không đóng kết nối",
+        "httpc gọi API ngoài qua MakeRequest (không vẽ thành node riêng)"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "assumed",
+      "items": [
+        "Mọi ứng dụng dùng core/ từ handler: chỉ xác minh ở examples/rediscomp",
+        "OTLP collector cụ thể (Jaeger…) chỉ suy từ examples/otelcomp"
+      ]
+    }
+  ]
+}

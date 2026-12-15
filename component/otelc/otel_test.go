@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"go.opentelemetry.io/otel"
 	sctx "github.com/taimaifika/service-context"
+	"go.opentelemetry.io/otel"
 )
 
 func TestOtelComponentResource(t *testing.T) {

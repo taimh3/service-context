@@ -1,0 +1,20 @@
+{
+  "exclude": ["**/*.pb.go", "**/generated/**", "**/mocks/**", "**/testdata/**"],
+  "rules": [
+    {
+      "path": "internal/**/handler/**/*.go",
+      "rule": "Handler phải validate request body trước khi dùng và trả lỗi theo chuẩn API của PPAC (1.2 Design API). Không trả chi tiết lỗi nội bộ cho client.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "internal/**/repository/**/*.go",
+      "rule": "Chỉ dùng truy vấn tham số hóa; không nối chuỗi SQL. Truy vấn theo tenant phải có điều kiện tenant.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/*",
+      "rule": "Đánh dấu secret hardcode, log chứa PII hoặc dữ liệu sinh trắc học, thiếu kiểm tra phân quyền, và code mới không nằm sau Feature Flag khi tính năng chưa hoàn thiện.",
+      "merge_system_rule": true
+    }
+  ]
+}
