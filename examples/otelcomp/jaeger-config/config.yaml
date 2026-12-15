@@ -10,14 +10,12 @@ processors:
 
 exporters:
   debug: {}
-  otlp/openobserve:
-    endpoint: openobserve:5081
-    headers:
-      Authorization: "Basic cm9vdEBleGFtcGxlLmNvbTpDb21wbGV4cGFzcyMxMjM="
-      organization: taimh3-local
-      stream-name: fangtv
+  otlp/hyperdx:
+    endpoint: hyperdx-all-in-one:4317
     tls:
       insecure: true
+    headers:
+      authorization: ${HYPERDX_API_KEY}
   jaeger_storage_exporter:
     trace_storage: memstore
     queue:
@@ -39,12 +37,12 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug, otlp/openobserve]
+      exporters: [debug, jaeger_storage_exporter, otlp/hyperdx]
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug, otlp/openobserve]
+      exporters: [debug, otlp/hyperdx]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug, otlp/openobserve]
+      exporters: [debug, otlp/hyperdx]
