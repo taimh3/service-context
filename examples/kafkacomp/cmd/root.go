@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/IBM/sarama"
 	"github.com/spf13/cobra"
 	"github.com/taimaifika/service-context/v2/component/kafkac"
 	"github.com/taimaifika/service-context/v2/component/slogc"
@@ -19,13 +18,8 @@ func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName("kafka-example"),
 		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(kafkac.NewKafkaComponent("kafka")),
+		sctx.WithComponent(kafkac.New("kafka")),
 	)
-}
-
-type KafkaComponent interface {
-	GetProducer() *sarama.SyncProducer
-	SendMessage(ctx context.Context, topic string, key, value []byte) error
 }
 
 var rootCmd = &cobra.Command{
@@ -40,15 +34,17 @@ var rootCmd = &cobra.Command{
 		}
 
 		// Get the Kafka component
-		kafkaComponent := serviceCtx.MustGet("kafka").(KafkaComponent)
-		producer := kafkaComponent.GetProducer()
+		kafkaComponent := sctx.MustGetAs[*kafkac.Component](serviceCtx, "kafka")
+		producer := kafkaComponent.Producer()
 		if producer == nil {
 			slog.Error("producer is nil")
 			panic("producer is nil")
 		}
 
 		// Use the producer to send a message
-		kafkaComponent.SendMessage(context.Background(), "test_topic", []byte("key"), []byte("Hello, Kafka!"))
+		if err := kafkaComponent.SendMessage(context.Background(), "test_topic", []byte("key"), []byte("Hello, Kafka!")); err != nil {
+			panic(err)
+		}
 		slog.Info("Message sent successfully")
 
 		// send a message with a struct
