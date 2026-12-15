@@ -29,19 +29,19 @@ const serviceContextName = "service-context-mongodb"
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		// logging
-		sctx.WithComponent(slogc.NewSlogComponent()),
+		sctx.WithComponent(slogc.New("slog")),
 		// observability (traces/metrics/log export)
-		sctx.WithComponent(otelc.NewOtel("otel")),
+		sctx.WithComponent(otelc.New("otel")),
 		// http server (gin) - optional for this example, initialized but not started
-		sctx.WithComponent(ginc.NewGin("gin")),
+		sctx.WithComponent(ginc.New("gin")),
 		// mongodb component
 		sctx.WithComponent(mongodbc.New("mongodb")),
 	)
 }
 
 type GINComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }
 
 var rootCmd = &cobra.Command{
@@ -58,11 +58,11 @@ var rootCmd = &cobra.Command{
 		mongoComp := sctx.MustGetAs[*mongodbc.Component](serviceCtx, "mongodb")
 		ginComp := serviceCtx.MustGet("gin").(GINComponent)
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 		// middlewares
 		router.Use(
 			middleware.Logger(),
-			middleware.AllowCORS(),
+			middleware.CORS(middleware.CORSConfig{AllowOrigins: []string{"*"}}),
 			middleware.Recovery(serviceCtx),
 			otelgin.Middleware(serviceContextName),
 		)
@@ -166,7 +166,7 @@ var rootCmd = &cobra.Command{
 			c.JSON(http.StatusOK, gin.H{"deleted": res.DeletedCount})
 		})
 
-		srv := &http.Server{Addr: fmt.Sprintf(":%d", ginComp.GetPort()), Handler: router}
+		srv := &http.Server{Addr: fmt.Sprintf(":%d", ginComp.Port()), Handler: router}
 
 		go func() {
 			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -174,7 +174,7 @@ var rootCmd = &cobra.Command{
 			}
 		}()
 
-		slog.Info("server started", "port", ginComp.GetPort())
+		slog.Info("server started", "port", ginComp.Port())
 
 		// graceful shutdown
 		quit := make(chan os.Signal, 1)

@@ -6,8 +6,8 @@ import (
 )
 
 type GINComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }
 
 type GormComponent interface {

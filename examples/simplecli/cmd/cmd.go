@@ -13,13 +13,13 @@ import (
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName("simple-gin-http"),
-		sctx.WithComponent(ginc.NewGin("gin")),
+		sctx.WithComponent(ginc.New("gin")),
 	)
 }
 
 type GINComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }
 
 var outEnvCmd = &cobra.Command{

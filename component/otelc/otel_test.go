@@ -9,7 +9,7 @@ import (
 )
 
 func TestOtelComponentResource(t *testing.T) {
-	oc := NewOtel("otel")
+	oc := New("otel")
 
 	sv := sctx.NewServiceContext(
 		sctx.WithName("service-context-otelcomp"),

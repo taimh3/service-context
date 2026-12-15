@@ -20,7 +20,10 @@ type config struct {
 	addSource bool
 }
 
-type slogComponent struct {
+// Component installs a slog default logger (text or JSON) that adds
+// trace_id/span_id. Flags for ID "slog": -slog-log-level, -slog-log-format,
+// -slog-log-source.
+type Component struct {
 	id string
 
 	*config
@@ -30,13 +33,31 @@ type slogComponent struct {
 	out     io.Writer
 }
 
-func NewSlogComponent() *slogComponent {
-	return &slogComponent{
-		id:     "slog",
-		config: new(config),
+type Option func(*Component)
+
+// WithLevel sets the default level: debug | info | warn | error.
+func WithLevel(level string) Option { return func(s *Component) { s.logLevel = level } }
+
+// WithFormat sets the default format: text | json.
+func WithFormat(format string) Option { return func(s *Component) { s.logFormat = format } }
+
+// WithSource adds source file:line to records by default.
+func WithSource(enable bool) Option { return func(s *Component) { s.addSource = enable } }
+
+// WithOutput writes logs to w instead of stdout.
+func WithOutput(w io.Writer) Option { return func(s *Component) { s.out = w } }
+
+func New(id string, opts ...Option) *Component {
+	s := &Component{
+		id:     id,
+		config: &config{logLevel: "debug", logFormat: "text"},
 		opts:   &slog.HandlerOptions{},
 		out:    os.Stdout,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // ParseLogLevel parses debug | info | warn (warning) | error, case-insensitively.
@@ -57,13 +78,13 @@ func ParseLogLevel(l string) (slog.Level, error) {
 
 // SetLogLevel sets the level; unknown values fall back to debug.
 // Activate validates the configured level and fails instead.
-func (s *slogComponent) SetLogLevel(l string) {
+func (s *Component) SetLogLevel(l string) {
 	level, _ := ParseLogLevel(l)
 	s.opts.Level = level
 }
 
 // SetLogFormat builds the output handler: "text" or "json" (default).
-func (s *slogComponent) SetLogFormat(f string) {
+func (s *Component) SetLogFormat(f string) {
 	var h slog.Handler
 	if strings.EqualFold(strings.TrimSpace(f), "text") {
 		h = slog.NewTextHandler(s.out, s.opts)
@@ -73,19 +94,19 @@ func (s *slogComponent) SetLogFormat(f string) {
 	s.handler = NewTraceHandler(h)
 }
 
-func (s *slogComponent) ID() string {
+func (s *Component) ID() string {
 	return s.id
 }
 
-func (s *slogComponent) InitFlags(fs *flag.FlagSet) {
-	fs.StringVar(&s.logLevel, s.id+"-log-level", "debug", "Log level: debug | info | warn | error . Default: debug")
-	fs.StringVar(&s.logFormat, s.id+"-log-format", "text", "Log format: json | text . Default: text")
-	fs.BoolVar(&s.addSource, s.id+"-log-source", false, "Add source file:line to every log record. Default: false")
+func (s *Component) InitFlags(fs *flag.FlagSet) {
+	fs.StringVar(&s.logLevel, s.id+"-log-level", s.logLevel, "Log level: debug | info | warn | error")
+	fs.StringVar(&s.logFormat, s.id+"-log-format", s.logFormat, "Log format: json | text")
+	fs.BoolVar(&s.addSource, s.id+"-log-source", s.addSource, "Add source file:line to every log record.")
 }
 
 // Activate installs the logger as slog default.
 // Register this component before otelc so OTLP log export is added on top of it.
-func (s *slogComponent) Activate(_ context.Context, _ sctx.ServiceContext) error {
+func (s *Component) Activate(_ context.Context, _ sctx.ServiceContext) error {
 	level, err := ParseLogLevel(s.logLevel)
 	if err != nil {
 		return err
@@ -104,7 +125,7 @@ func (s *slogComponent) Activate(_ context.Context, _ sctx.ServiceContext) error
 	return nil
 }
 
-func (s *slogComponent) Stop(_ context.Context) error {
+func (s *Component) Stop(_ context.Context) error {
 	return nil
 }
 

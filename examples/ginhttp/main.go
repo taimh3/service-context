@@ -18,8 +18,8 @@ import (
 )
 
 type GINComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }
 
 func main() {
@@ -27,7 +27,7 @@ func main() {
 
 	serviceCtx := sctx.NewServiceContext(
 		sctx.WithName("simple-gin-http"),
-		sctx.WithComponent(ginc.NewGin(compId)),
+		sctx.WithComponent(ginc.New(compId)),
 	)
 
 	if err := serviceCtx.Load(context.Background()); err != nil {
@@ -36,10 +36,10 @@ func main() {
 
 	comp := serviceCtx.MustGet(compId).(GINComponent)
 
-	router := comp.GetRouter()
+	router := comp.Router()
 	router.Use(
 		gin.Logger(),
-		middleware.AllowCORS(),
+		middleware.CORS(middleware.CORSConfig{AllowOrigins: []string{"*"}}),
 		gin.Recovery(),
 	)
 
@@ -48,7 +48,7 @@ func main() {
 
 	// Source code from: https://gin-gonic.com/docs/examples/graceful-restart-or-stop/
 	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", comp.GetPort()),
+		Addr:    fmt.Sprintf(":%d", comp.Port()),
 		Handler: router,
 	}
 

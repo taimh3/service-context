@@ -20,14 +20,14 @@ import (
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName("service-context-otelcomp"),
-		sctx.WithComponent(ginc.NewGin("gin")),
-		sctx.WithComponent(otelc.NewOtel("otel")),
+		sctx.WithComponent(ginc.New("gin")),
+		sctx.WithComponent(otelc.New("otel")),
 	)
 }
 
 type GINComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }
 
 var rootCmd = &cobra.Command{
@@ -43,7 +43,7 @@ var rootCmd = &cobra.Command{
 
 		comp := serviceCtx.MustGet("gin").(GINComponent)
 
-		router := comp.GetRouter()
+		router := comp.Router()
 
 		router.Use(gin.Recovery(), gin.Logger(), otelgin.Middleware(serviceCtx.GetName()))
 
@@ -64,7 +64,7 @@ var rootCmd = &cobra.Command{
 			c.JSON(http.StatusOK, gin.H{"data": "pong"})
 		})
 
-		if err := router.Run(fmt.Sprintf(":%d", comp.GetPort())); err != nil {
+		if err := router.Run(fmt.Sprintf(":%d", comp.Port())); err != nil {
 			slog.Error("router execution failed", slog.Any("error", err))
 			os.Exit(1)
 		}

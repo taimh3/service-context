@@ -28,9 +28,9 @@ const serviceName = "simple-clean-architecture"
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName(serviceName),
-		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(otelc.NewOtel(common.KeyCompOtel)),
-		sctx.WithComponent(ginc.NewGin(common.KeyCompGin)),
+		sctx.WithComponent(slogc.New("slog")),
+		sctx.WithComponent(otelc.New(common.KeyCompOtel)),
+		sctx.WithComponent(ginc.New(common.KeyCompGin)),
 		sctx.WithComponent(scylladbc.New(common.KeyCompScylla)),
 
 		sctx.WithComponent(NewConfig()),
@@ -51,9 +51,9 @@ var rootCmd = &cobra.Command{
 		// Load Gin component
 		ginComp := serviceCtx.MustGet(common.KeyCompGin).(common.GinComponent)
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 		router.Use(
-			middleware.AllowCORS(),
+			middleware.CORS(middleware.CORSConfig{AllowOrigins: []string{"*"}}),
 			otelgin.Middleware(
 				serviceCtx.GetName(),
 				otelgin.WithTracerProvider(otel.GetTracerProvider()),
@@ -73,7 +73,7 @@ var rootCmd = &cobra.Command{
 		exampleRoutes(v1, serviceCtx)
 
 		// Start the server
-		if err := router.Run(fmt.Sprintf(":%d", ginComp.GetPort())); err != nil {
+		if err := router.Run(fmt.Sprintf(":%d", ginComp.Port())); err != nil {
 			slog.Error("Service start error", "error", err)
 			panic(err)
 		}

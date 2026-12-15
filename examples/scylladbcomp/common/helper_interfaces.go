@@ -5,6 +5,6 @@ import (
 )
 
 type GinComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }

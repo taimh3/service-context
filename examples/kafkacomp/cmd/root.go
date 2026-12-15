@@ -17,7 +17,7 @@ import (
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName("kafka-example"),
-		sctx.WithComponent(slogc.NewSlogComponent()),
+		sctx.WithComponent(slogc.New("slog")),
 		sctx.WithComponent(kafkac.New("kafka")),
 	)
 }

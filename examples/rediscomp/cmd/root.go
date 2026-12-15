@@ -29,9 +29,9 @@ var serviceContextName = "service-context-redis"
 
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
-		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(otelc.NewOtel("otel")),
-		sctx.WithComponent(ginc.NewGin("gin")),
+		sctx.WithComponent(slogc.New("slog")),
+		sctx.WithComponent(otelc.New("otel")),
+		sctx.WithComponent(ginc.New("gin")),
 		sctx.WithComponent(redisc.New(common.KeyCompRedis)),
 	)
 }
@@ -54,11 +54,11 @@ var rootCmd = &cobra.Command{
 		ginComp := serviceCtx.MustGet(common.KeyCompGIN).(common.GINComponent)
 		redis := redisComp.Client()
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 		// middlewares
 		router.Use(
 			middleware.Logger(),
-			middleware.AllowCORS(),
+			middleware.CORS(middleware.CORSConfig{AllowOrigins: []string{"*"}}),
 			middleware.Recovery(serviceCtx),
 			otelgin.Middleware(serviceContextName),
 		)
@@ -103,7 +103,7 @@ var rootCmd = &cobra.Command{
 			cache.GET("", cacheApiService.ListKeysHandler())            // List keys (with optional pattern query)
 		}
 
-		srv := &http.Server{Addr: fmt.Sprintf(":%d", ginComp.GetPort()), Handler: router}
+		srv := &http.Server{Addr: fmt.Sprintf(":%d", ginComp.Port()), Handler: router}
 
 		go func() {
 			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -111,7 +111,7 @@ var rootCmd = &cobra.Command{
 			}
 		}()
 
-		slog.Info("server started", "port", ginComp.GetPort())
+		slog.Info("server started", "port", ginComp.Port())
 
 		// graceful shutdown
 		quit := make(chan os.Signal, 1)

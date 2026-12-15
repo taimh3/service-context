@@ -30,16 +30,16 @@ var serviceContextName = "service-context-gorm"
 func newServiceCtx() sctx.ServiceContext {
 	return sctx.NewServiceContext(
 		sctx.WithName(serviceContextName),
-		sctx.WithComponent(slogc.NewSlogComponent()),
-		sctx.WithComponent(otelc.NewOtel("otel")),
-		sctx.WithComponent(ginc.NewGin("gin")),
+		sctx.WithComponent(slogc.New("slog")),
+		sctx.WithComponent(otelc.New("otel")),
+		sctx.WithComponent(ginc.New("gin")),
 		sctx.WithComponent(gormc.New("postgres", gormc.WithDriver("postgres"))),
 	)
 }
 
 type GINginComponent interface {
-	GetPort() int
-	GetRouter() *gin.Engine
+	Port() int
+	Router() *gin.Engine
 }
 
 type GormComponent interface {
@@ -65,7 +65,7 @@ var rootCmd = &cobra.Command{
 		}
 		ginComp := serviceCtx.MustGet("gin").(GINginComponent)
 
-		router := ginComp.GetRouter()
+		router := ginComp.Router()
 
 		router.Use(
 			gin.Logger(), // format log to text
@@ -123,7 +123,7 @@ var rootCmd = &cobra.Command{
 		}
 
 		// start the server
-		if err := router.Run(fmt.Sprintf(":%d", ginComp.GetPort())); err != nil {
+		if err := router.Run(fmt.Sprintf(":%d", ginComp.Port())); err != nil {
 			log.Fatal(err)
 		}
 	},
