@@ -39,14 +39,17 @@ func NewSlogComponent() *slogComponent {
 	}
 }
 
-func (s *slogComponent) SetLogLevel(l string) {
-	switch strings.ToUpper(l) {
-	case slog.LevelInfo.String():
-		s.opts.Level = slog.LevelInfo
-	case slog.LevelWarn.String():
-		s.opts.Level = slog.LevelWarn
-	case slog.LevelError.String():
-		s.opts.Level = slog.LevelError
+// ParseLogLevel parses debug | info | warn (warning) | error, case-insensitively.
+func ParseLogLevel(l string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(l)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
 	default:
 		return slog.LevelDebug, fmt.Errorf("slogc: invalid log level %q (want debug | info | warn | error)", l)
 	}
@@ -61,8 +64,9 @@ func (s *slogComponent) SetLogLevel(l string) {
 
 // SetLogFormat builds the output handler: "text" or "json" (default).
 func (s *slogComponent) SetLogFormat(f string) {
-	if strings.EqualFold(f, "text") {
-		s.handler = slog.NewTextHandler(os.Stdout, s.opts)
+	var h slog.Handler
+	if strings.EqualFold(strings.TrimSpace(f), "text") {
+		h = slog.NewTextHandler(s.out, s.opts)
 	} else {
 		h = slog.NewJSONHandler(s.out, s.opts)
 	}
@@ -74,19 +78,18 @@ func (s *slogComponent) ID() string {
 }
 
 func (s *slogComponent) InitFlags() {
-	flag.StringVar(&s.logLevel, s.id+"-log-level", "debug", "Log level: debug | info | warn | error  . Default: debug")
+	flag.StringVar(&s.logLevel, s.id+"-log-level", "debug", "Log level: debug | info | warn | error . Default: debug")
 	flag.StringVar(&s.logFormat, s.id+"-log-format", "text", "Log format: json | text . Default: text")
-	flag.BoolVar(&s.addSource, s.id+"-log-source", false, "Log source: true | false . Default: false")
+	flag.BoolVar(&s.addSource, s.id+"-log-source", false, "Add source file:line to every log record. Default: false")
 }
 
 // Activate installs the logger as slog default.
 // Register this component before otelc so OTLP log export is added on top of it.
 func (s *slogComponent) Activate(_ sctx.ServiceContext) error {
-	// set log source
-	s.opts.AddSource = s.addSource
-
-	// set log level
-	s.SetLogLevel(s.logLevel)
+	level, err := ParseLogLevel(s.logLevel)
+	if err != nil {
+		return err
+	}
 
 	format := strings.ToLower(strings.TrimSpace(s.logFormat))
 	if format != "text" && format != "json" {
@@ -94,6 +97,7 @@ func (s *slogComponent) Activate(_ sctx.ServiceContext) error {
 	}
 
 	s.opts.Level = level
+	s.opts.AddSource = s.addSource
 	s.SetLogFormat(format)
 
 	slog.SetDefault(slog.New(s.handler))
