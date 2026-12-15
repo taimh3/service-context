@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 
+	"log/slog"
+
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
 	sctx "github.com/taimaifika/service-context"
