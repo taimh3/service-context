@@ -298,4 +298,3 @@ func (r *redisComponent) Stop() error {
 	}
 	return nil
 }
-

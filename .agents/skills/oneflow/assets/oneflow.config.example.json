@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "mainBranch": "main",
+  "remote": "origin",
+  "ticketPattern": "[A-Z][A-Z0-9]*-[0-9]+",
+  "repoType": "single",
+  "services": [],
+  "release": {
+    "tagWorkflow": "release-tag.yml"
+  },
+  "environments": {
+    "staging": "uat"
+  },
+  "gitopsRepo": "ppac-gitops"
+}

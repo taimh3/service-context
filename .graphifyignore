@@ -1,0 +1,12 @@
+# >>> ppac-ai-tooling (sinh bởi system-design-ppac/ai-agent/skills/install.cjs, không sửa tay)
+.graphify-out/
+graphify-out/
+.agents/
+.claude/
+.cursor/
+.mcp.json
+.oneflow.json
+AGENTS.md
+CLAUDE.md
+docs/architecture/diagrams/
+# <<< ppac-ai-tooling

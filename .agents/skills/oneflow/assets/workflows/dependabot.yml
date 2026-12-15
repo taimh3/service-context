@@ -1,0 +1,12 @@
+# Tự cập nhật SHA của action đã ghim (2.3 CI/CD §5.2, §6.1).
+# Repo đã có .github/dependabot.yml thì chỉ merge mục github-actions vào file đó.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+  # ONEFLOW-SCAFFOLD: thêm ecosystem của repo (npm, gomod, docker…) nếu chưa có.
