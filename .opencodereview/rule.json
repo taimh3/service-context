@@ -1,0 +1,45 @@
+{
+  "exclude": ["go.sum", "examples/**/data/**", "**/testdata/**", "**/mocks/**", ".agents/**", ".graphify-out/**", "docs/architecture/diagrams/**"],
+  "rules": [
+    {
+      "path": "component/jwtc/**/*.go",
+      "rule": "Thành phần xác thực: bắt buộc kiểm tra thuật toán ký (chặn alg=none và nhầm HMAC/RSA), kiểm tra exp/nbf/iss/aud; secret/key chỉ lấy từ flag/env, không hardcode, không log token hay claims nhạy cảm; lỗi xác thực không lộ chi tiết nội bộ.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "component/{gormc,scylladbc,mongodbc,redisc}/**/*.go",
+      "rule": "Component kết nối dữ liệu: chỉ dùng truy vấn tham số hóa (không nối chuỗi CQL/SQL/filter); DSN, mật khẩu, URI không được log; Activate phải có timeout/context và trả lỗi rõ khi kết nối thất bại; Stop phải đóng client/pool, an toàn khi gọi lúc chưa Activate; tùy chọn mới phải có giá trị mặc định tương thích ngược.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "component/**/*.go",
+      "rule": "Component là API công khai của thư viện: giữ tương thích ngược (không đổi chữ ký exported, tên flag, tên biến môi trường) trừ khi là breaking change có chủ đích ghi trong commit (feat!/BREAKING CHANGE). Tuân thủ vòng đời ID/InitFlags/Activate/Stop; không panic trong thư viện, không gọi os.Exit/log.Fatal; truyền context.Context; không để goroutine hoặc connection rò rỉ; flag mới phải có mô tả và prefix theo ID component.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "{core/**/*.go,service_context.go,flag.go,flagenv/**/*.go}",
+      "rule": "Lõi thư viện dùng bởi mọi service: thay đổi exported API phải tương thích ngược; response lỗi theo chuẩn 1.2 Design API của PPAC, không trả stack trace hay lỗi nội bộ cho client; thứ tự Activate/Stop component (theo thứ tự WithComponent) là hành vi công khai, đổi thứ tự là breaking change.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/*_test.go",
+      "rule": "Test không phụ thuộc dịch vụ ngoài thật (Redis/DB/Kafka) trừ khi có build tag tích hợp; không sleep cố định để chờ; dùng t.Cleanup cho tài nguyên.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "examples/**",
+      "rule": "Mã ví dụ: chỉ đánh dấu secret/credential hardcode (dùng .env.example), cấu hình docker-compose lộ cổng/mật khẩu mặc định ngoài môi trường local, và chỗ dùng sai API thư viện.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "go.mod",
+      "rule": "Nâng dòng `go` là nâng phiên bản tối thiểu cho mọi người dùng thư viện: phải có chủ đích. Dependency mới cần lý do; kiểm tra retract và giấy phép.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/*",
+      "rule": "Đánh dấu secret hardcode, log chứa PII/credential, thiếu kiểm tra lỗi trả về, và thay đổi hành vi mặc định không được ghi chú.",
+      "merge_system_rule": true
+    }
+  ]
+}

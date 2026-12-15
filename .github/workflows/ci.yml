@@ -1,0 +1,46 @@
+# CI cho Go library (PPAC OneFlow, rút gọn: không build image, không deploy).
+#   PR vào main/release/*/hotfix/* và push vào main/release/*/hotfix/* → build, vet, test.
+# Phiên bản Go lấy từ go.mod.
+name: ci
+
+on:
+  pull_request:
+    branches: [main, "release/**", "hotfix/**"]
+  push:
+    branches: [main, "release/**", "hotfix/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "::error::Chưa gofmt:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...

@@ -1,0 +1,1 @@
+- **Arch-from-Graph**: On explicit diagram requests (`make arch-current|arch-plan|arch-sequence DOC=<topic dir>`), gather evidence from source docs and render via `archify`.

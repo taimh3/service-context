@@ -1,0 +1,68 @@
+# PPAC OneFlow — chốt bản phát hành cho Go library (rút gọn từ mẫu release-tag.yml: không có rc image, ECR, GitOps).
+#   Chạy tay trên nhánh release/vX.Y.Z hoặc hotfix/*:  gh workflow run release-tag.yml --ref <nhánh>
+#   Build + test lại đúng commit cuối của nhánh, rồi gắn tag Go module vX.Y.Z (người dùng `go get ...@vX.Y.Z`).
+# Căn cứ: PPAC OneFlow §4 (tag chỉ pipeline tạo); Versioning §2.2.
+# Cần .github/scripts/oneflow-version.sh. Variables: RELEASE_APP_CLIENT_ID. Secrets: RELEASE_APP_KEY.
+name: release-tag
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Release app token
+        id: release-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.release-token.outputs.token }}
+
+      # Từ chối mọi ref không phải release/* hoặc hotfix/*.
+      - name: Compute version
+        id: version
+        run: bash .github/scripts/oneflow-version.sh "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check not released
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASED: ${{ steps.version.outputs.released }}
+        run: |
+          if [ "$RELEASED" = "true" ]; then
+            echo "::error::${VERSION} đã được chốt."
+            exit 1
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Verify
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Tag release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "ppac-release-bot"
+          git config user.email "release-bot@ppac.co.uk"
+          git tag -a "$VERSION" -m "Release ${VERSION}" "$GITHUB_SHA"
+          git push origin "refs/tags/${VERSION}"
+          echo "::notice::Đã gắn ${VERSION} trên ${GITHUB_SHA::7}. Người dùng nâng bằng: go get github.com/taimaifika/service-context@${VERSION}"

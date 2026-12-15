@@ -1,0 +1,157 @@
+# PPAC OneFlow — Tier 3 (Production, zero-downtime)
+#   Tag vX.Y.Z (do release-tag tạo) → chờ duyệt ở Environment prod → xác minh chữ ký → re-tag ĐÚNG digest của rc đã
+#   pass staging sang vX.Y.Z (KHÔNG build lại) → mở PR vào envs/prod của repo GitOps → mở PR sync-back về main.
+# Căn cứ: PPAC OneFlow §4.1, §6, §7 (bước 5–6); Versioning §3.1, §4, §5.3.
+# Cần .github/scripts/ecr-retag.sh.
+name: deploy-prod
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"] # chỉ bản chính thức; tag -rc.N không khớp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  SERVICE: ${{ vars.ECR_REPOSITORY }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'eu-west-2' }}
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: prod # required reviewers, prevent self-review, deployment policy chỉ cho tag v*
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Release candidate behind this tag
+        id: rc
+        run: |
+          RC=$(git tag --points-at "$GITHUB_SHA" -l "${GITHUB_REF_NAME}-rc.*" | sort -V | tail -n 1)
+          if [ -z "$RC" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} không trỏ vào commit có tag ${GITHUB_REF_NAME}-rc.N: commit này chưa qua staging."
+            exit 1
+          fi
+          echo "rc=${RC}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-ecr-promote
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@062b18b96a7aff071d4dc91bc00c4c1a7945b076 # v2.0.1
+
+      - name: Resolve digest
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          RC: ${{ steps.rc.outputs.rc }}
+        run: |
+          DIGEST=$(aws ecr describe-images --repository-name "$SERVICE" --image-ids "imageTag=${RC}" \
+            --query 'imageDetails[0].imageDigest' --output text)
+          {
+            echo "image=${REGISTRY}/${SERVICE}"
+            echo "digest=${DIGEST}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      # Chỉ chấp nhận image do workflow ci (main) hoặc release (release/*, hotfix/*) của chính repo này ký.
+      - name: Verify signature
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          IDENTITY: ^${{ github.server_url }}/${{ github.repository }}/\.github/workflows/(ci|release)\.yml@refs/heads/
+        run: |
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "$IDENTITY" > /dev/null
+
+      - name: Re-tag digest as the release (no rebuild)
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: bash .github/scripts/ecr-retag.sh "$SERVICE" "$DIGEST" "$GITHUB_REF_NAME"
+
+      - name: GitOps app token
+        id: gitops-token
+        uses: actions/create-github-app-token@c1a285145b9d317df6ced56c09f525b5c2b6f755 # v1.11.1
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.GITOPS_REPO }}
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository_owner }}/${{ vars.GITOPS_REPO }}
+          token: ${{ steps.gitops-token.outputs.token }}
+          path: gitops
+
+      # Thăng cấp production là một PR vào repo GitOps; lịch sử PR là bản ghi kiểm toán (2.3 CI/CD §8.2).
+      - name: Open promotion PR for envs/prod
+        working-directory: gitops
+        env:
+          GH_TOKEN: ${{ steps.gitops-token.outputs.token }}
+          GITOPS_REPO: ${{ github.repository_owner }}/${{ vars.GITOPS_REPO }}
+          IMAGE_REF: ${{ steps.image.outputs.image }}:${{ github.ref_name }}@${{ steps.image.outputs.digest }}
+          RC: ${{ steps.rc.outputs.rc }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          BRANCH="promote/${SERVICE}-${GITHUB_REF_NAME}"
+          git switch -c "$BRANCH"
+          yq -i '.image = strenv(IMAGE_REF)' "envs/prod/${SERVICE}.yaml"
+          git config user.name "ppac-gitops-bot"
+          git config user.email "gitops-bot@ppac.co.uk"
+          git commit -am "chore(${SERVICE}): promote ${GITHUB_REF_NAME} to prod"
+          git push -u origin "$BRANCH"
+          gh pr create --repo "$GITOPS_REPO" --base main --head "$BRANCH" \
+            --title "chore(${SERVICE}): promote ${GITHUB_REF_NAME} to prod" \
+            --body "Thăng cấp \`${IMAGE_REF}\` (digest của \`${RC}\` đã pass staging, không build lại). Workflow: ${RUN_URL}"
+
+  sync-back:
+    needs: promote
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # PR do GITHUB_TOKEN tạo không kích hoạt workflow ci; dùng GitHub App để PR sync-back có đủ status check.
+      - name: Release app token
+        id: release-token
+        uses: actions/create-github-app-token@c1a285145b9d317df6ced56c09f525b5c2b6f755 # v1.11.1
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Open sync-back PR
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+        run: |
+          BRANCH=$(git branch -r --contains "$GITHUB_SHA" --format='%(refname:short)' \
+            | sed -n -E 's#^origin/((release|hotfix)/.+)$#\1#p' | head -n 1)
+          if [ -z "$BRANCH" ]; then
+            echo "::warning::Không tìm thấy nhánh release/* hoặc hotfix/* chứa ${GITHUB_REF_NAME}. Kiểm tra tay rằng tag đã nằm trong lịch sử main."
+            exit 0
+          fi
+          if [ -n "$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number')" ]; then
+            echo "Đã có PR sync-back cho ${BRANCH}."
+            exit 0
+          fi
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore(release): sync-back ${GITHUB_REF_NAME}" \
+            --body "Sync-back \`${BRANCH}\` (tag \`${GITHUB_REF_NAME}\`) về \`main\`. **BẮT BUỘC** merge bằng **Create a merge commit** (không squash, không rebase) để tag nằm trong lịch sử \`main\` (PPAC OneFlow §4.1). Có commit loại trừ từ \`chore/*\` thì revert nó trên \`main\` sau khi merge."

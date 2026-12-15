@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "mainBranch": "main",
+  "remote": "origin",
+  "ticketPattern": "GH-[0-9]+",
+  "repoType": "single",
+  "services": [],
+  "release": {
+    "tagWorkflow": "release-tag.yml"
+  }
+}

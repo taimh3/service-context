@@ -1,6 +1,6 @@
 services:
   db-postgres:
-    image: postgres:17.2-alpine
+    image: postgres:18.1-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres

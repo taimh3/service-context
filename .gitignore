@@ -28,3 +28,21 @@ __debug_bin*
 
 # http files
 *.http
+
+# open observe
+examples/otelcomp/data
+
+# >>> ppac-ai-tooling (sinh bởi system-design-ppac/ai-agent/skills/install.cjs, không sửa tay)
+CLAUDE.local.md
+AGENTS.local.md
+.claude/settings.local.json
+.graphify-out/
+graphify-out/
+.archify/
+.archify-delivery-lock.json
+**/diagrams/*.delivery*.json
+**/diagrams/*.finalize*.json
+**/diagrams/*.browser-check*.json
+/.agents/skills/archify/
+.security-audit/
+# <<< ppac-ai-tooling

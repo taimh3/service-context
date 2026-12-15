@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "tools": {
+    "oneflow": {
+      "kind": "vendored",
+      "source": "system-design-ppac@0974b853c696+dirty",
+      "dest": ".agents/skills/oneflow",
+      "committed": true,
+      "installedFrom": "system-design-ppac@0974b853c696+dirty"
+    },
+    "graphify": {
+      "kind": "cli",
+      "command": "graphify",
+      "version": "0.9.108",
+      "dest": ".agents/skills/graphify",
+      "committed": true,
+      "installedFrom": "system-design-ppac@0974b853c696+dirty"
+    },
+    "archify": {
+      "kind": "git",
+      "repo": "https://github.com/tt-a1i/archify.git",
+      "ref": "v3.3.5",
+      "commit": "9045d28304f325409b5170198633bb653fc203b9",
+      "license": "Apache-2.0",
+      "items": [
+        {
+          "path": "archify",
+          "hash": "daf4c4b8f234956f3fe267b5063780040e1e1c00",
+          "dest": ".agents/skills/archify"
+        }
+      ],
+      "committed": false,
+      "installedFrom": "system-design-ppac@0974b853c696+dirty"
+    },
+    "arch-from-graph": {
+      "kind": "vendored",
+      "source": "system-design-ppac@0974b853c696+dirty",
+      "dest": ".agents/skills/arch-from-graph",
+      "committed": true,
+      "installedFrom": "system-design-ppac@0974b853c696+dirty"
+    },
+    "code-review": {
+      "kind": "git",
+      "repo": "https://github.com/alibaba/open-code-review.git",
+      "ref": "v1.14.6",
+      "commit": "9791d18ca4efa33e750492351ca764d655128d81",
+      "license": "Apache-2.0",
+      "items": [
+        {
+          "path": "skills/open-code-review",
+          "hash": "9ffe15b469f68d670f7a5f6a03ab2342d333656a",
+          "dest": ".agents/skills/open-code-review"
+        },
+        {
+          "path": "skills/open-code-review-delegate",
+          "hash": "6c7a9c99a6b37ee032010c5190822662858de0aa",
+          "dest": ".agents/skills/open-code-review-delegate"
+        },
+        {
+          "path": "plugins/open-code-review/claude-code/commands/review.md",
+          "hash": "8c234e0d96d3034864a6890e7b1ec558b356e39b",
+          "dest": ".claude/commands/open-code-review.md"
+        },
+        {
+          "path": "plugins/open-code-review/claude-code/commands/delegate-review.md",
+          "hash": "2c1f444d25ab77cf3e2737fa711f1f1401da2d55",
+          "dest": ".claude/commands/open-code-review-delegate.md"
+        }
+      ],
+      "committed": true,
+      "installedFrom": "system-design-ppac@0974b853c696+dirty"
+    },
+    "security-audit": {
+      "kind": "git",
+      "repo": "https://github.com/cloudflare/security-audit-skill.git",
+      "ref": "main",
+      "commit": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "license": "MIT",
+      "items": [
+        {
+          "path": "skills/security-audit",
+          "hash": "ccbc33ed119b28c3ef7b44a7e2081ab191ad63af",
+          "dest": ".agents/skills/security-audit"
+        }
+      ],
+      "committed": true,
+      "installedFrom": "system-design-ppac@0974b853c696+dirty"
+    }
+  },
+  "source": "system-design-ppac@0974b853c696+dirty"
+}

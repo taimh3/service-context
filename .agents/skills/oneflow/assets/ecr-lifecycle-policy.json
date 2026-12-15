@@ -1,0 +1,71 @@
+{
+  "rules": [
+    {
+      "rulePriority": 1,
+      "description": "Expire PR preview images after 7 days",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPatternList": ["pr-*"],
+        "countType": "sinceImagePushed",
+        "countUnit": "days",
+        "countNumber": 7
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 2,
+      "description": "Expire dev and sha images after 30 days",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPatternList": ["dev-*", "sha-*"],
+        "countType": "sinceImagePushed",
+        "countUnit": "days",
+        "countNumber": 30
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 3,
+      "description": "Keep only last 10 release candidate images",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPatternList": ["v*-rc.*"],
+        "countType": "imageCountMoreThan",
+        "countNumber": 10
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 4,
+      "description": "Keep at least last 20 production release images",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPatternList": ["v*"],
+        "countType": "imageCountMoreThan",
+        "countNumber": 20
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 5,
+      "description": "Expire untagged images after 3 days",
+      "selection": {
+        "tagStatus": "untagged",
+        "countType": "sinceImagePushed",
+        "countUnit": "days",
+        "countNumber": 3
+      },
+      "action": {
+        "type": "expire"
+      }
+    }
+  ]
+}

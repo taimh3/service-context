@@ -1,0 +1,45 @@
+# OpenCodeReview — AI review trên Pull Request (tư vấn, không chặn merge)
+# Sửa so với ví dụ upstream (examples/github_actions/ocr-review.yml) theo 2.3 CI/CD §6:
+#   - trigger pull_request, KHÔNG dùng pull_request_target (không cấp secret cho code của PR từ fork)
+#   - action ghim theo commit SHA của tag, ocr_version cố định, permissions tối thiểu
+#   - bỏ re-review qua comment; muốn review lại thì Re-run job
+# Secrets: OCR_LLM_URL, OCR_LLM_AUTH_TOKEN. Variables: OCR_LLM_MODEL, OCR_LLM_USE_ANTHROPIC.
+# KHÔNG đặt job này làm required status check cho tới khi nhóm chấp nhận tỷ lệ false positive.
+name: ocr-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ocr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Bỏ qua Draft PR, PR từ fork (không có secret), PR của Dependabot (không đọc được Actions secrets)
+    # và repo chưa cấu hình LLM (Variable OCR_LLM_MODEL trống).
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      vars.OCR_LLM_MODEL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Run OpenCodeReview
+        uses: alibaba/open-code-review@9791d18ca4efa33e750492351ca764d655128d81 # v1.14.6
+        with:
+          ocr_version: "1.14.6"
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC }}
+          rule: .opencodereview/rule.json
+          language: Vietnamese
+          effort: medium
+          max_tokens_budget: "400000" # PPAC-SCAFFOLD: chỉnh theo ngân sách của nhóm

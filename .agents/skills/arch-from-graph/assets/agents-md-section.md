@@ -1,0 +1,1 @@
+- **Arch-from-Graph**: On explicit diagram requests (`make arch-current|arch-plan|arch-sequence`), gather Graphify evidence, verify in code, and render via `archify`. For cross-service PRs, suggest `make arch-plan CHANGE="..." NAME=...` without drawing.

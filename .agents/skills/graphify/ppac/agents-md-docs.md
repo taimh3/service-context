@@ -1,0 +1,1 @@
+- **Graphify**: Only for JS under `ai-agent/skills/`; **MUST NOT** query Graphify for architecture docs.
