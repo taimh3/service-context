@@ -9,7 +9,7 @@ require (
 	github.com/btcsuite/btcutil v1.0.2
 	github.com/gin-gonic/gin v1.12.0
 	github.com/gocql/gocql v1.15.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/joho/godotenv v1.5.1
 	github.com/pkg/errors v0.9.1
 	github.com/redis/go-redis/extra/redisotel/v9 v9.24.1
