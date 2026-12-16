@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Run OpenCodeReview
-        uses: alibaba/open-code-review@9791d18ca4efa33e750492351ca764d655128d81 # v1.14.6
+        uses: alibaba/open-code-review@d924178d2637413fbf924d138922a59a778c2c5a # v1.14.12
         with:
           ocr_version: "1.14.6"
           llm_url: ${{ secrets.OCR_LLM_URL }}
